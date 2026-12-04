@@ -15,6 +15,11 @@ x-api-env: &api-env
   RAILS_ENV: production
   FORCE_SSL: "false"
   RAILS_LOG_TO_STDOUT: "true"
+  # Worker claims long-poll for up to 25 s and hold a Puma thread meanwhile; the
+  # same value sizes the database pool.
+  RAILS_MAX_THREADS: ${RAILS_MAX_THREADS:-16}
+  # Dev and CI only: lets source URLs point at Garage (http, private address).
+  ALLOW_INSECURE_SOURCE_URLS: ${ALLOW_INSECURE_SOURCE_URLS:-false}
   DATABASE_URL: postgres://engine:${POSTGRES_PASSWORD:?run scripts/setup.sh}@postgres:5432/engine_production
   SECRET_KEY_BASE: ${SECRET_KEY_BASE:?run scripts/setup.sh}
   AR_ENCRYPTION_PRIMARY_KEY: ${AR_ENCRYPTION_PRIMARY_KEY:?run scripts/setup.sh}

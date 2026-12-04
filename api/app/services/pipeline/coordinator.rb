@@ -1,0 +1,182 @@
+module Pipeline
+  # Owns a run's work items: starts runs, hands items to workers under leases,
+  # and moves the run and video forward as items complete or fail.
+  #
+  # M1 stages:
+  #   fetch  (worker) downloads the source and probes it; the API then builds the plan
+  #   encode (worker) one per rung; uploads segments as written, the rung playlist last
+  #   publish (control job) writes the master playlist; first rung => playable, all => ready
+  class Coordinator
+    LEASE_DURATION = 120.seconds
+    MAX_BACKOFF = 15.minutes
+
+    # Retries from the spec's stage table (max attempts = retries + 1).
+    STAGE_POLICY = {
+      "fetch" => { max_attempts: 4, priority: 5 },
+      "encode" => { max_attempts: 3, priority: 20 }
+    }.freeze
+    FIRST_RUNG_PRIORITY = 10
+
+    # A failed run with one of these codes resumes after PATCH with a fresh source URL.
+    RESUMABLE_ERRORS = %w[source_expired source_unreachable].freeze
+
+    class LeaseLost < StandardError; end
+
+    class << self
+      # Until M3 builds the full ladder with progressive publishing, only the
+      # first rung is encoded. Set PIPELINE_MAX_RUNGS to encode more.
+      def max_rungs
+        ENV.fetch("PIPELINE_MAX_RUNGS", "1").to_i.clamp(1, PlanBuilder::RUNGS.size)
+      end
+
+      def start_run!(video, features:, kind: "initial")
+        ProcessingRun.transaction do
+          run = video.processing_runs.create!(
+            tenant: video.tenant, kind: kind, status: "running", started_at: Time.current,
+            features: features
+          )
+          video.update!(current_run: run)
+          create_item!(run, "fetch", payload: { "timeout_seconds" => 30.minutes.to_i })
+          run
+        end
+      end
+
+      # Hands the best eligible item to the worker, or returns nil.
+      def claim(worker, capability_names)
+        WorkItem.transaction do
+          item = WorkItem.claimable
+            .where("requires <@ ?::jsonb", capability_names.to_json)
+            .order(:priority, :id)
+            .lock("FOR UPDATE SKIP LOCKED")
+            .first
+          next nil unless item
+
+          item.update!(
+            status: "leased", lease_owner: worker, lease_token: SecureRandom.hex(16),
+            lease_expires_at: LEASE_DURATION.from_now, attempts: item.attempts + 1
+          )
+          stage_run_for(item).update!(status: "running", attempts: item.attempts, started_at: Time.current, error: nil)
+          item
+        end
+      end
+
+      def heartbeat!(item, lease_token, progress: nil)
+        item.with_lock do
+          verify_lease!(item, lease_token)
+          item.update!(lease_expires_at: LEASE_DURATION.from_now)
+          stage_run_for(item).update!(progress: progress.to_f.clamp(0, 100)) if progress
+        end
+      end
+
+      def complete!(item, lease_token, result)
+        item.with_lock do
+          return :already_completed if item.status == "completed" && item.lease_token == lease_token
+
+          verify_lease!(item, lease_token)
+          item.update!(status: "completed", result: result, lease_expires_at: nil)
+        end
+        stage_run_for(item).update!(
+          status: "succeeded", progress: 100, finished_at: Time.current, metrics: result["metrics"] || {}
+        )
+        Stages.handle_completion(item, result)
+        release_unblocked!(item.run)
+        :completed
+      end
+
+      def fail!(item, lease_token, error_code:, message: nil, retryable: false)
+        item.with_lock do
+          verify_lease!(item, lease_token)
+          record_failure!(item, error_code, message, retryable)
+        end
+      end
+
+      # Sweeper: leases whose worker stopped heartbeating become available again.
+      def expire_leases!
+        WorkItem.where(status: "leased").where("lease_expires_at < ?", Time.current).find_each do |item|
+          item.with_lock do
+            next unless item.status == "leased" && item.lease_expires_at < Time.current
+
+            record_failure!(item, "lease_expired", "worker stopped sending heartbeats", true)
+          end
+        end
+      end
+
+      def fail_run!(run, error_code, message = nil)
+        ProcessingRun.transaction do
+          run.lock!
+          return if run.status == "failed"
+
+          run.update!(status: "failed", error_code: error_code, finished_at: Time.current)
+          run.work_items.where(status: %w[blocked available leased]).update_all(status: "canceled", updated_at: Time.current)
+          video = run.video
+          if video.current_run_id == run.id && video.can_transition_to?("failed")
+            video.transition_to!(:failed, error_code: error_code)
+          end
+        end
+        Rails.logger.warn({ event: "run.failed", run_id: run.public_id, video_id: run.video.public_id,
+                            error_code: error_code, message: message }.to_json)
+      end
+
+      # After PATCH with a fresh source URL: retry the failed run from where it stopped.
+      def resume!(video)
+        run = video.current_run
+        return false unless video.status == "failed" && run && RESUMABLE_ERRORS.include?(run.error_code)
+
+        ProcessingRun.transaction do
+          run.work_items.where(status: %w[failed canceled]).find_each do |item|
+            item.update!(status: item.depends_on.empty? ? "available" : "blocked", attempts: 0,
+                         available_at: nil, lease_owner: nil, lease_token: nil, last_error_code: nil, last_error: nil)
+          end
+          run.update!(status: "running", error_code: nil, finished_at: nil)
+          video.transition_to!(:processing, error_code: nil)
+        end
+        true
+      end
+
+      def create_item!(run, stage, rung: "", payload: {}, requires: [], depends_on: [], priority: nil)
+        policy = STAGE_POLICY.fetch(stage)
+        item = run.work_items.create!(
+          tenant: run.tenant, stage: stage, rung: rung, payload: payload, requires: requires,
+          depends_on: depends_on, priority: priority || policy[:priority], max_attempts: policy[:max_attempts],
+          status: depends_on.empty? ? "available" : "blocked"
+        )
+        stage_run_for(item)
+        item
+      end
+
+      def stage_run_for(item)
+        StageRun.find_or_create_by!(tenant: item.tenant, run: item.run, stage: item.stage, rung: item.rung)
+      end
+
+      private
+
+      def verify_lease!(item, lease_token)
+        valid = item.status == "leased" && item.lease_token.present? &&
+          ActiveSupport::SecurityUtils.secure_compare(item.lease_token, lease_token.to_s) &&
+          item.lease_expires_at&.future?
+        raise LeaseLost, "lease is no longer held" unless valid
+      end
+
+      def record_failure!(item, error_code, message, retryable)
+        attributes = { lease_owner_id: nil, lease_token: nil, lease_expires_at: nil,
+                       last_error_code: error_code, last_error: message.to_s.truncate(2000) }
+        if retryable && item.attempts < item.max_attempts
+          backoff = [ (2**(item.attempts - 1)) * 30.seconds, MAX_BACKOFF ].min
+          item.update!(attributes.merge(status: "available", available_at: backoff.from_now))
+          stage_run_for(item).update!(status: "pending", error: "#{error_code}: #{message}".truncate(2000))
+        else
+          item.update!(attributes.merge(status: "failed"))
+          stage_run_for(item).update!(status: "failed", finished_at: Time.current, error: "#{error_code}: #{message}".truncate(2000))
+          fail_run!(item.run, error_code, message)
+        end
+      end
+
+      def release_unblocked!(run)
+        completed = run.work_items.where(status: "completed").pluck(:id).to_set
+        run.work_items.where(status: "blocked").find_each do |item|
+          item.update!(status: "available") if item.depends_on.all? { |id| completed.include?(id) }
+        end
+      end
+    end
+  end
+end

@@ -114,6 +114,113 @@
         }
       }
     },
+    "/internal/v1/work_items/claim": {
+      "post": {
+        "summary": "Claim the best eligible work item (long-polls up to 25 seconds)",
+        "tags": [
+          "Worker protocol"
+        ],
+        "security": [
+          {
+            "worker_token": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "a leased work item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "work_item"
+                  ],
+                  "properties": {
+                    "work_item": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "stage",
+                        "attempt",
+                        "lease_token",
+                        "lease_expires_at",
+                        "heartbeat_interval_seconds",
+                        "payload"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "integer"
+                        },
+                        "stage": {
+                          "type": "string",
+                          "enum": [
+                            "fetch",
+                            "probe",
+                            "encode",
+                            "publish",
+                            "assets",
+                            "audio",
+                            "transcribe",
+                            "frame",
+                            "finalize"
+                          ]
+                        },
+                        "rung": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "attempt": {
+                          "type": "integer"
+                        },
+                        "max_attempts": {
+                          "type": "integer"
+                        },
+                        "lease_token": {
+                          "type": "string"
+                        },
+                        "lease_expires_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "heartbeat_interval_seconds": {
+                          "type": "integer"
+                        },
+                        "payload": {
+                          "type": "object",
+                          "description": "Stage input. Includes the presigned source_url for fetch and encode."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "nothing to do"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "capabilities": {
+                    "type": "object"
+                  },
+                  "wait_seconds": {
+                    "type": "number",
+                    "maximum": 25
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/internal/v1/workers/ping": {
       "post": {
         "summary": "Idle heartbeat with current capabilities",
@@ -279,6 +386,806 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/videos": {
+      "post": {
+        "summary": "Create a video and start processing",
+        "tags": [
+          "Videos"
+        ],
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "accepted; processing started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "status",
+                    "created_at"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "example": "vid_9f3k2abc0d1e2f3g"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "created",
+                        "processing",
+                        "playable",
+                        "ready",
+                        "failed",
+                        "deleting",
+                        "deleted"
+                      ]
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "video",
+                        "audio"
+                      ]
+                    },
+                    "external_ref": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "visibility": {
+                      "type": "string",
+                      "enum": [
+                        "public",
+                        "signed"
+                      ]
+                    },
+                    "metadata": {
+                      "type": "object"
+                    },
+                    "duration_seconds": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "width": {
+                      "type": "integer",
+                      "nullable": true
+                    },
+                    "height": {
+                      "type": "integer",
+                      "nullable": true
+                    },
+                    "has_audio": {
+                      "type": "boolean",
+                      "nullable": true
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "playable_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true
+                    },
+                    "ready_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true
+                    },
+                    "error": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "media": {
+                      "type": "object",
+                      "nullable": true
+                    },
+                    "run": {
+                      "type": "object",
+                      "nullable": true,
+                      "description": "Current processing run with its stage timeline"
+                    },
+                    "renditions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "an existing video with the same external_ref",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "status",
+                    "created_at"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "example": "vid_9f3k2abc0d1e2f3g"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "created",
+                        "processing",
+                        "playable",
+                        "ready",
+                        "failed",
+                        "deleting",
+                        "deleted"
+                      ]
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "video",
+                        "audio"
+                      ]
+                    },
+                    "external_ref": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "visibility": {
+                      "type": "string",
+                      "enum": [
+                        "public",
+                        "signed"
+                      ]
+                    },
+                    "metadata": {
+                      "type": "object"
+                    },
+                    "duration_seconds": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "width": {
+                      "type": "integer",
+                      "nullable": true
+                    },
+                    "height": {
+                      "type": "integer",
+                      "nullable": true
+                    },
+                    "has_audio": {
+                      "type": "boolean",
+                      "nullable": true
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "playable_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true
+                    },
+                    "ready_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true
+                    },
+                    "error": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "media": {
+                      "type": "object",
+                      "nullable": true
+                    },
+                    "run": {
+                      "type": "object",
+                      "nullable": true,
+                      "description": "Current processing run with its stage timeline"
+                    },
+                    "renditions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid features",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "source_url"
+                ],
+                "properties": {
+                  "source_url": {
+                    "type": "string",
+                    "description": "Presigned GET URL, valid for at least 24 hours"
+                  },
+                  "external_ref": {
+                    "type": "string"
+                  },
+                  "visibility": {
+                    "type": "string",
+                    "enum": [
+                      "public",
+                      "signed"
+                    ]
+                  },
+                  "metadata": {
+                    "type": "object"
+                  },
+                  "features": {
+                    "type": "object",
+                    "properties": {
+                      "ladder": {
+                        "type": "object",
+                        "properties": {
+                          "max_height": {
+                            "type": "integer",
+                            "enum": [
+                              360,
+                              480,
+                              720,
+                              1080
+                            ]
+                          },
+                          "first_rung": {
+                            "type": "integer",
+                            "enum": [
+                              360,
+                              480,
+                              720,
+                              1080
+                            ]
+                          }
+                        }
+                      },
+                      "thumbnails": {
+                        "type": "boolean"
+                      },
+                      "audio_artifact": {
+                        "type": "boolean"
+                      },
+                      "transcript": {
+                        "type": "object",
+                        "properties": {
+                          "language": {
+                            "type": "string"
+                          },
+                          "prompt": {
+                            "type": "string"
+                          },
+                          "word_timestamps": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "List videos",
+        "tags": [
+          "Videos"
+        ],
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "external_ref",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "videos, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "next_cursor"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "status",
+                          "created_at"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "example": "vid_9f3k2abc0d1e2f3g"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "created",
+                              "processing",
+                              "playable",
+                              "ready",
+                              "failed",
+                              "deleting",
+                              "deleted"
+                            ]
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "video",
+                              "audio"
+                            ]
+                          },
+                          "external_ref": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "visibility": {
+                            "type": "string",
+                            "enum": [
+                              "public",
+                              "signed"
+                            ]
+                          },
+                          "metadata": {
+                            "type": "object"
+                          },
+                          "duration_seconds": {
+                            "type": "number",
+                            "nullable": true
+                          },
+                          "width": {
+                            "type": "integer",
+                            "nullable": true
+                          },
+                          "height": {
+                            "type": "integer",
+                            "nullable": true
+                          },
+                          "has_audio": {
+                            "type": "boolean",
+                            "nullable": true
+                          },
+                          "created_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "playable_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "nullable": true
+                          },
+                          "ready_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "nullable": true
+                          },
+                          "error": {
+                            "type": "object",
+                            "nullable": true,
+                            "properties": {
+                              "code": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "media": {
+                            "type": "object",
+                            "nullable": true
+                          },
+                          "run": {
+                            "type": "object",
+                            "nullable": true,
+                            "description": "Current processing run with its stage timeline"
+                          },
+                          "renditions": {
+                            "type": "array",
+                            "items": {
+                              "type": "object"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/videos/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Status, stage progress, media info and renditions",
+        "tags": [
+          "Videos"
+        ],
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the video",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "status",
+                    "created_at"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "example": "vid_9f3k2abc0d1e2f3g"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "created",
+                        "processing",
+                        "playable",
+                        "ready",
+                        "failed",
+                        "deleting",
+                        "deleted"
+                      ]
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "video",
+                        "audio"
+                      ]
+                    },
+                    "external_ref": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "visibility": {
+                      "type": "string",
+                      "enum": [
+                        "public",
+                        "signed"
+                      ]
+                    },
+                    "metadata": {
+                      "type": "object"
+                    },
+                    "duration_seconds": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "width": {
+                      "type": "integer",
+                      "nullable": true
+                    },
+                    "height": {
+                      "type": "integer",
+                      "nullable": true
+                    },
+                    "has_audio": {
+                      "type": "boolean",
+                      "nullable": true
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "playable_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true
+                    },
+                    "ready_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true
+                    },
+                    "error": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "media": {
+                      "type": "object",
+                      "nullable": true
+                    },
+                    "run": {
+                      "type": "object",
+                      "nullable": true,
+                      "description": "Current processing run with its stage timeline"
+                    },
+                    "renditions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found, or another tenant's video",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Replace an expired source_url, or update metadata or visibility",
+        "tags": [
+          "Videos"
+        ],
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "updated; a run that failed with source_expired resumes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "status",
+                    "created_at"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "example": "vid_9f3k2abc0d1e2f3g"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "created",
+                        "processing",
+                        "playable",
+                        "ready",
+                        "failed",
+                        "deleting",
+                        "deleted"
+                      ]
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "video",
+                        "audio"
+                      ]
+                    },
+                    "external_ref": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "visibility": {
+                      "type": "string",
+                      "enum": [
+                        "public",
+                        "signed"
+                      ]
+                    },
+                    "metadata": {
+                      "type": "object"
+                    },
+                    "duration_seconds": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "width": {
+                      "type": "integer",
+                      "nullable": true
+                    },
+                    "height": {
+                      "type": "integer",
+                      "nullable": true
+                    },
+                    "has_audio": {
+                      "type": "boolean",
+                      "nullable": true
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "playable_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true
+                    },
+                    "ready_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true
+                    },
+                    "error": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "media": {
+                      "type": "object",
+                      "nullable": true
+                    },
+                    "run": {
+                      "type": "object",
+                      "nullable": true,
+                      "description": "Current processing run with its stage timeline"
+                    },
+                    "renditions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid visibility",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "source_url": {
+                    "type": "string"
+                  },
+                  "metadata": {
+                    "type": "object"
+                  },
+                  "visibility": {
+                    "type": "string",
+                    "enum": [
+                      "public",
+                      "signed"
+                    ]
+                  }
                 }
               }
             }

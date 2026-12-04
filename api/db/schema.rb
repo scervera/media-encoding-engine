@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_04_000002) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_04_000003) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -74,6 +74,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_000002) do
     t.string "error_code"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.jsonb "plan", default: {}, null: false
+    t.bigint "source_bytes"
+    t.string "source_sha256"
     t.index ["public_id"], name: "index_processing_runs_on_public_id", unique: true
     t.index ["tenant_id"], name: "index_processing_runs_on_tenant_id"
     t.index ["video_id"], name: "index_processing_runs_on_video_id"
@@ -330,6 +333,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_000002) do
     t.datetime "deleted_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.jsonb "media_info", default: {}, null: false
     t.index ["compat_uid"], name: "index_videos_on_compat_uid", unique: true
     t.index ["public_id"], name: "index_videos_on_public_id", unique: true
     t.index ["tenant_id", "external_ref"], name: "index_videos_on_tenant_and_external_ref", unique: true, where: "(external_ref IS NOT NULL)"

@@ -1,0 +1,154 @@
+require "rails_helper"
+
+RSpec.describe Pipeline::Coordinator do
+  let(:worker) { Worker.issue!(name: "w-#{SecureRandom.hex(2)}", kind: "linux").first }
+  let!(:video) { start_video }
+  let(:run) { video.current_run }
+
+  it "starts a run with an available fetch item" do
+    expect(run.status).to eq("running")
+    expect(run.work_items.pluck(:stage, :status)).to eq([ %w[fetch available] ])
+  end
+
+  describe ".claim" do
+    it "leases the item to one worker only" do
+      run
+      item = claim!(worker)
+      expect(item).to have_attributes(status: "leased", lease_owner: worker, attempts: 1)
+      expect(item.lease_expires_at).to be_within(5.seconds).of(120.seconds.from_now)
+      expect(claim!(Worker.issue!(name: "other", kind: "linux").first)).to be_nil
+    end
+
+    it "routes on requirements and picks by priority" do
+      run.work_items.first.update!(requires: [ "videotoolbox" ])
+      expect(claim!(worker, [ "cores" ])).to be_nil
+      expect(claim!(worker, %w[cores videotoolbox])).to be_present
+    end
+
+    it "does not hand out items that are waiting for a retry" do
+      run.work_items.first.update!(available_at: 1.minute.from_now)
+      expect(claim!(worker)).to be_nil
+    end
+  end
+
+  describe "completing fetch" do
+    it "records media info, builds the plan, and creates the first rung's encode item" do
+      item = claim!(worker)
+      described_class.complete!(item, item.lease_token, fetch_result)
+
+      video.reload
+      expect(video).to have_attributes(width: 1920, height: 1080, has_audio: true, kind: "video")
+      expect(run.reload.plan["rungs"].map { |r| r["name"] }).to eq(%w[360p]) # first rung only until M3
+      encode = run.work_items.find_by(stage: "encode")
+      expect(encode).to have_attributes(rung: "360p", status: "available", priority: described_class::FIRST_RUNG_PRIORITY)
+      expect(encode.payload).to include("output_prefix" => "#{run.output_prefix}hls/360p/", "segment_seconds" => 6, "frame_rate" => 30)
+      expect(encode.payload["source"]).to eq("bytes" => 1_660_022, "sha256" => "a" * 64)
+      expect(run.stage_runs.pluck(:stage, :status)).to include(%w[fetch succeeded], %w[probe succeeded])
+    end
+
+    it "encodes more rungs when PIPELINE_MAX_RUNGS allows" do
+      ENV["PIPELINE_MAX_RUNGS"] = "4"
+      item = claim!(worker)
+      described_class.complete!(item, item.lease_token, fetch_result)
+      expect(run.work_items.where(stage: "encode").order(:priority, :id).pluck(:rung)).to eq(%w[360p 720p 480p])
+    ensure
+      ENV.delete("PIPELINE_MAX_RUNGS")
+    end
+
+    it "fails the run with invalid_media for an unplayable probe" do
+      item = claim!(worker)
+      described_class.complete!(item, item.lease_token, fetch_result.merge("probe" => { "streams" => [], "format" => {} }))
+      expect(video.reload).to have_attributes(status: "failed", error_code: "invalid_media")
+    end
+
+    it "fails the run with source_too_large past the tenant's limits" do
+      video.tenant.update!(config: { "max_source_bytes" => 1000 })
+      item = claim!(worker)
+      described_class.complete!(item, item.lease_token, fetch_result)
+      expect(video.reload.error_code).to eq("source_too_large")
+    end
+
+    it "treats a duplicate complete from the same lease as done, and rejects other leases" do
+      item = claim!(worker)
+      described_class.complete!(item, item.lease_token, fetch_result)
+      expect(described_class.complete!(item.reload, item.lease_token, fetch_result)).to eq(:already_completed)
+      expect(run.work_items.where(stage: "encode").count).to eq(1)
+      expect { described_class.complete!(item, "someone-else", fetch_result) }.to raise_error(described_class::LeaseLost)
+    end
+  end
+
+  describe "leases" do
+    it "rejects heartbeats and completes after the lease expires" do
+      item = claim!(worker)
+      travel 121.seconds do
+        expect { described_class.heartbeat!(item, item.lease_token) }.to raise_error(described_class::LeaseLost)
+        expect { described_class.complete!(item, item.lease_token, fetch_result) }.to raise_error(described_class::LeaseLost)
+      end
+    end
+
+    it "extends the lease and records progress on heartbeat" do
+      item = claim!(worker)
+      travel 100.seconds do
+        described_class.heartbeat!(item, item.lease_token, progress: 42.5)
+        expect(item.reload.lease_expires_at).to be_within(5.seconds).of(120.seconds.from_now)
+        expect(described_class.stage_run_for(item).progress).to eq(42.5)
+      end
+    end
+
+    it "makes an item available again when its worker stops heartbeating (crashed worker)" do
+      item = claim!(worker)
+      travel 121.seconds
+      described_class.expire_leases!
+      expect(item.reload).to have_attributes(status: "available", last_error_code: "lease_expired", lease_owner_id: nil)
+
+      travel 31.seconds
+      reclaimed = claim!(Worker.issue!(name: "replacement", kind: "linux").first)
+      expect(reclaimed.id).to eq(item.id)
+      expect(reclaimed.attempts).to eq(2)
+      stale_token = "stale"
+      expect { described_class.complete!(item, stale_token, fetch_result) }.to raise_error(described_class::LeaseLost)
+    end
+  end
+
+  describe ".fail!" do
+    it "retries transient errors with backoff, then fails the run" do
+      item = claim!(worker)
+      described_class.fail!(item, item.lease_token, error_code: "source_unreachable", message: "timeout", retryable: true)
+      expect(item.reload).to have_attributes(status: "available", attempts: 1)
+      expect(item.available_at).to be_within(5.seconds).of(30.seconds.from_now)
+
+      3.times do |n|
+        travel_to(item.reload.available_at + 1.second)
+        leased = claim!(worker)
+        described_class.fail!(leased, leased.lease_token, error_code: "source_unreachable", retryable: true)
+        expect(leased.reload.attempts).to eq(n + 2)
+      end
+      expect(item.reload.status).to eq("failed")
+      expect(video.reload).to have_attributes(status: "failed", error_code: "source_unreachable")
+      expect(run.reload.status).to eq("failed")
+    end
+
+    it "fails fast on permanent errors" do
+      item = claim!(worker)
+      described_class.fail!(item, item.lease_token, error_code: "source_expired", message: "403", retryable: false)
+      expect(video.reload).to have_attributes(status: "failed", error_code: "source_expired")
+    end
+  end
+
+  describe ".resume!" do
+    it "restarts a run that failed with source_expired" do
+      item = claim!(worker)
+      described_class.fail!(item, item.lease_token, error_code: "source_expired", retryable: false)
+      expect(described_class.resume!(video.reload)).to be(true)
+      expect(video.reload).to have_attributes(status: "processing", error_code: nil)
+      expect(item.reload).to have_attributes(status: "available", attempts: 0)
+      expect(claim!(worker)).to be_present
+    end
+
+    it "does not resume runs that failed for other reasons" do
+      item = claim!(worker)
+      described_class.fail!(item, item.lease_token, error_code: "invalid_media", retryable: false)
+      expect(described_class.resume!(video.reload)).to be(false)
+    end
+  end
+end
