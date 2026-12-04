@@ -1,0 +1,11 @@
+# Decision records
+
+Choices made during the build that refine or depart from the build spec. Product
+decisions D1–D13 are in [implementation-plan.md](../implementation-plan.md).
+
+| # | Decision | Status |
+| --- | --- | --- |
+| [0001](0001-fetch-and-probe-in-one-work-item.md) | Fetch and probe run in one work item | Accepted (M1) |
+| [0002](0002-publish-as-a-control-job.md) | Publish runs on the control plane, not on a worker | Accepted (M1) |
+| [0003](0003-ffmpeg-from-debian.md) | Linux worker ffmpeg comes from Debian, pinned, not a static build | Accepted (M1) |
+| [0004](0004-claim-acknowledgement.md) | Claimed items get a short lease until the worker acknowledges | Accepted (M1) |

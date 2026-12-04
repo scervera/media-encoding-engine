@@ -27,6 +27,9 @@ type fakeClient struct {
 	pingErr      error
 	claimErr     error
 	heartbeatErr error
+	// heartbeatErrAfter lets the first N heartbeats (the acknowledgement) succeed.
+	heartbeatErrAfter int
+	heartbeats        int
 }
 
 func (f *fakeClient) Ping(context.Context, protocol.Capabilities) (protocol.PingResponse, error) {
@@ -62,6 +65,12 @@ func (f *fakeClient) record(c call) {
 
 func (f *fakeClient) Heartbeat(_ context.Context, _ *protocol.WorkItem, progress float64) error {
 	f.record(call{kind: "heartbeat", progress: progress})
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.heartbeats++
+	if f.heartbeats <= f.heartbeatErrAfter {
+		return nil
+	}
 	return f.heartbeatErr
 }
 
@@ -154,7 +163,8 @@ func TestReportsTheFailureCode(t *testing.T) {
 }
 
 func TestHeartbeatsCarryProgressAndALostLeaseAbandonsTheItem(t *testing.T) {
-	client := &fakeClient{items: []*protocol.WorkItem{item("encode")}, heartbeatErr: &protocol.APIError{Status: 409, Code: "lease_lost"}}
+	client := &fakeClient{items: []*protocol.WorkItem{item("encode")}, heartbeatErrAfter: 1,
+		heartbeatErr: &protocol.APIError{Status: 409, Code: "lease_lost"}}
 	canceled := make(chan struct{})
 	r := newRunner(client, execFunc(func(ctx context.Context, _ *protocol.WorkItem, report func(float64)) (any, error) {
 		report(42)
@@ -176,8 +186,8 @@ func TestHeartbeatsCarryProgressAndALostLeaseAbandonsTheItem(t *testing.T) {
 	}
 	client.mu.Lock()
 	defer client.mu.Unlock()
-	if client.calls[0].progress != 42 {
-		t.Fatalf("heartbeat should report progress, got %+v", client.calls[0])
+	if client.calls[0].progress != 0 || client.calls[1].progress != 42 {
+		t.Fatalf("acknowledgement then a heartbeat with progress expected, got %+v", client.calls)
 	}
 }
 
@@ -223,5 +233,33 @@ func TestRejectionStopsTheAgent(t *testing.T) {
 	client = &fakeClient{claimErr: &protocol.APIError{Status: 426, Code: "unsupported_protocol_version"}}
 	if err := newRunner(client, nil).Run(context.Background()); !errors.Is(err, ErrRejected) {
 		t.Fatalf("a 426 on claim should stop the agent, got %v", err)
+	}
+}
+
+func TestAcknowledgesBeforeRunningAndSkipsALostClaim(t *testing.T) {
+	client := &fakeClient{items: []*protocol.WorkItem{item("fetch")}}
+	var heartbeatsBeforeRun int
+	r := newRunner(client, execFunc(func(context.Context, *protocol.WorkItem, func(float64)) (any, error) {
+		client.mu.Lock()
+		heartbeatsBeforeRun = len(client.calls)
+		client.mu.Unlock()
+		return nil, nil
+	}))
+	runUntil(t, r, client, func(c []call) bool { return len(c) == 1 })
+	if heartbeatsBeforeRun != 1 {
+		t.Fatalf("expected one acknowledgement heartbeat before the stage ran, got %d", heartbeatsBeforeRun)
+	}
+
+	client = &fakeClient{items: []*protocol.WorkItem{item("fetch")}, heartbeatErr: &protocol.APIError{Status: 409}}
+	ran := false
+	r = newRunner(client, execFunc(func(context.Context, *protocol.WorkItem, func(float64)) (any, error) {
+		ran = true
+		return nil, nil
+	}))
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_ = r.Run(ctx)
+	if ran || len(client.final()) != 0 {
+		t.Fatalf("a claim whose lease is already gone must not run (ran=%v, calls=%+v)", ran, client.final())
 	}
 }

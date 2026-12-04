@@ -223,3 +223,15 @@ func mustURL(t *testing.T, raw string) *url.URL {
 	}
 	return u
 }
+
+func TestErrorsNeverCarryTheSourceURL(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	addr := srv.URL
+	srv.Close() // connection refused from now on
+	opts := insecure()
+	opts.Attempts = 1
+	_, err := download(t, addr+"/a.mp4?X-Amz-Signature=supersecret", opts)
+	if err == nil || strings.Contains(err.Error(), "supersecret") || strings.Contains(err.Error(), "X-Amz") {
+		t.Fatalf("error leaks the presigned URL: %v", err)
+	}
+}

@@ -8,6 +8,11 @@ module Pipeline
   #   publish (control job) writes the master playlist; first rung => playable, all => ready
   class Coordinator
     LEASE_DURATION = 120.seconds
+    # A claim response can be lost: the worker restarted while its long poll was
+    # still running on the server, which cannot tell that the client has gone.
+    # The first lease is short, and the worker's immediate first heartbeat
+    # (the acknowledgement) extends it to LEASE_DURATION.
+    ACK_WINDOW = 20.seconds
     MAX_BACKOFF = 15.minutes
 
     # Retries from the spec's stage table (max attempts = retries + 1).
@@ -47,6 +52,7 @@ module Pipeline
 
       # Hands the best eligible item to the worker, or returns nil.
       def claim(worker, capability_names)
+        release_unacknowledged!
         WorkItem.transaction do
           item = WorkItem.claimable
             .where("requires <@ ?::jsonb", capability_names.to_json)
@@ -57,7 +63,7 @@ module Pipeline
 
           item.update!(
             status: "leased", lease_owner: worker, lease_token: SecureRandom.hex(16),
-            lease_expires_at: LEASE_DURATION.from_now, attempts: item.attempts + 1
+            lease_expires_at: ACK_WINDOW.from_now, acknowledged_at: nil, attempts: item.attempts + 1
           )
           stage_run_for(item).update!(status: "running", attempts: item.attempts, started_at: Time.current, error: nil)
           item
@@ -67,7 +73,7 @@ module Pipeline
       def heartbeat!(item, lease_token, progress: nil)
         item.with_lock do
           verify_lease!(item, lease_token)
-          item.update!(lease_expires_at: LEASE_DURATION.from_now)
+          item.update!(lease_expires_at: LEASE_DURATION.from_now, acknowledged_at: item.acknowledged_at || Time.current)
           stage_run_for(item).update!(progress: progress.to_f.clamp(0, 100)) if progress
         end
       end
@@ -95,14 +101,43 @@ module Pipeline
       end
 
       # Sweeper: leases whose worker stopped heartbeating become available again.
+      # An acknowledged lease counts as a failed attempt; an unacknowledged one
+      # never ran and goes straight back to the queue.
       def expire_leases!
-        WorkItem.where(status: "leased").where("lease_expires_at < ?", Time.current).find_each do |item|
+        expired_leases.find_each do |item|
           item.with_lock do
             next unless item.status == "leased" && item.lease_expires_at < Time.current
 
-            record_failure!(item, "lease_expired", "worker stopped sending heartbeats", true)
+            if item.acknowledged_at
+              record_failure!(item, "lease_expired", "worker stopped sending heartbeats", true)
+            else
+              requeue_unacknowledged!(item)
+            end
           end
         end
+      end
+
+      # Cheap enough to run on every claim (partial index on leased items).
+      def release_unacknowledged!
+        expired_leases.where(acknowledged_at: nil).find_each do |item|
+          item.with_lock do
+            next unless item.status == "leased" && item.acknowledged_at.nil? && item.lease_expires_at < Time.current
+
+            requeue_unacknowledged!(item)
+          end
+        end
+      end
+
+      def expired_leases
+        WorkItem.where(status: "leased").where("lease_expires_at < ?", Time.current)
+      end
+
+      def requeue_unacknowledged!(item)
+        item.update!(status: "available", attempts: [ item.attempts - 1, 0 ].max, available_at: nil,
+                     lease_owner: nil, lease_token: nil, lease_expires_at: nil)
+        stage_run_for(item).update!(status: "pending", attempts: item.attempts, started_at: nil)
+        Rails.logger.warn({ event: "work_item.unacknowledged", work_item_id: item.id, stage: item.stage,
+                            run_id: item.run.public_id }.to_json)
       end
 
       def fail_run!(run, error_code, message = nil)

@@ -229,7 +229,7 @@ func fetchOnce(ctx context.Context, client *http.Client, u *url.URL, part string
 		if errors.As(err, &blocked) {
 			return false, failure.Permanent(failure.SourceUnreachable, "%s", blocked.Error())
 		}
-		return false, failure.Transient(failure.SourceUnreachable, err, "request source")
+		return false, failure.Transient(failure.SourceUnreachable, withoutURL(err), "request source")
 	}
 	defer resp.Body.Close()
 
@@ -294,6 +294,17 @@ func fetchOnce(ctx context.Context, client *http.Client, u *url.URL, part string
 		return false, failure.Transient(failure.SourceUnreachable, nil, "short body: %d of %d bytes", offset+written, total)
 	}
 	return true, nil
+}
+
+// withoutURL drops the request URL that net/http puts in its errors: a
+// presigned source URL carries a signature and must not reach logs or the
+// engine's error messages.
+func withoutURL(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return fmt.Errorf("%s: %w", urlErr.Op, urlErr.Err)
+	}
+	return err
 }
 
 func statusFailure(status int) error {

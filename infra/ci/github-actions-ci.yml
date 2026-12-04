@@ -68,7 +68,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: worker/go.mod
-          cache-dependency-path: worker/go.mod
+          cache-dependency-path: worker/go.sum
+      - name: ffmpeg for the stage tests (they skip without it)
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Format
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - name: Vet
@@ -85,6 +87,9 @@ jobs:
     name: Compose stack on Garage
     runs-on: ubuntu-24.04
     needs: [api, worker]
+    env:
+      # Lets the pipeline test's sources come from Garage (http, private address).
+      ALLOW_INSECURE_SOURCE_URLS: "true"
     steps:
       - uses: actions/checkout@v4
       - name: Build images
@@ -95,6 +100,8 @@ jobs:
           docker compose --profile dev up -d postgres garage api jobs
           scripts/garage-bootstrap.sh
           scripts/smoke-test.sh
+      - name: Pipeline (fetch, probe, encode, publish)
+        run: scripts/pipeline-test.sh
       - name: Logs on failure
         if: failure()
         run: docker compose --profile dev logs --no-color

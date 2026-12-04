@@ -14,8 +14,9 @@ RSpec.describe Pipeline::Coordinator do
     it "leases the item to one worker only" do
       run
       item = claim!(worker)
-      expect(item).to have_attributes(status: "leased", lease_owner: worker, attempts: 1)
-      expect(item.lease_expires_at).to be_within(5.seconds).of(120.seconds.from_now)
+      expect(item).to have_attributes(status: "leased", lease_owner: worker, attempts: 1, acknowledged_at: nil)
+      # Short until the worker acknowledges with its first heartbeat.
+      expect(item.lease_expires_at).to be_within(2.seconds).of(20.seconds.from_now)
       expect(claim!(Worker.issue!(name: "other", kind: "linux").first)).to be_nil
     end
 
@@ -86,8 +87,11 @@ RSpec.describe Pipeline::Coordinator do
       end
     end
 
-    it "extends the lease and records progress on heartbeat" do
+    it "acknowledges, extends the lease and records progress on heartbeat" do
       item = claim!(worker)
+      travel 5.seconds
+      described_class.heartbeat!(item, item.lease_token)
+      expect(item.reload.acknowledged_at).to be_present
       travel 100.seconds do
         described_class.heartbeat!(item, item.lease_token, progress: 42.5)
         expect(item.reload.lease_expires_at).to be_within(5.seconds).of(120.seconds.from_now)
@@ -95,8 +99,28 @@ RSpec.describe Pipeline::Coordinator do
       end
     end
 
+    it "requeues an unacknowledged claim at once, without using an attempt (lost claim response)" do
+      item = claim!(worker)
+      travel 21.seconds
+      replacement = Worker.issue!(name: "replacement", kind: "linux").first
+      reclaimed = claim!(replacement)
+      expect(reclaimed.id).to eq(item.id)
+      expect(reclaimed).to have_attributes(lease_owner: replacement, attempts: 1, last_error_code: nil)
+      expect(described_class.stage_run_for(reclaimed)).to have_attributes(status: "running", attempts: 1)
+      expect { described_class.heartbeat!(item, item.lease_token) }.to raise_error(described_class::LeaseLost)
+    end
+
+    it "lets the sweeper requeue unacknowledged claims too" do
+      item = claim!(worker)
+      travel 21.seconds
+      described_class.expire_leases!
+      expect(item.reload).to have_attributes(status: "available", attempts: 0, available_at: nil, last_error_code: nil)
+      expect(described_class.stage_run_for(item)).to have_attributes(status: "pending", attempts: 0)
+    end
+
     it "makes an item available again when its worker stops heartbeating (crashed worker)" do
       item = claim!(worker)
+      described_class.heartbeat!(item, item.lease_token)
       travel 121.seconds
       described_class.expire_leases!
       expect(item.reload).to have_attributes(status: "available", last_error_code: "lease_expired", lease_owner_id: nil)

@@ -159,6 +159,20 @@ func (r *Runner) process(ctx context.Context, item *protocol.WorkItem, log *slog
 	log = log.With("item", item.ID, "stage", item.Stage, "rung", item.Rung, "attempt", item.Attempt)
 	log.Info("claimed work item")
 
+	// Acknowledge at once. The engine gives a claimed item a short lease until
+	// this first heartbeat, so a claim answer that never reached a live worker
+	// goes back to the queue quickly.
+	ackCtx, cancelAck := context.WithTimeout(context.Background(), 15*time.Second)
+	err := r.Client.Heartbeat(ackCtx, item, 0)
+	cancelAck()
+	if protocol.IsLeaseLost(err) {
+		log.Warn("lease already gone before the item started; skipping it")
+		return
+	}
+	if err != nil {
+		log.Warn("acknowledgement failed; continuing, the next heartbeat may still hold the lease", "error", err)
+	}
+
 	timeout := 2 * time.Hour
 	if r.Timeout != nil {
 		timeout = r.Timeout(item)

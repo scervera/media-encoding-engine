@@ -1,0 +1,173 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://media.iglesium.com/schemas/worker-protocol/v1.json",
+  "title": "Media engine worker protocol, version 1",
+  "description": "Messages between a worker agent and /internal/v1. Every request carries 'Authorization: Bearer mew_...' and 'Engine-Protocol-Version: 1'; the server accepts its current version and the one before, otherwise 426. Flow: claim (long poll, up to 25 s) -> acknowledge with an immediate heartbeat (the claim lease is 20 s until then, see docs/decisions/0004) -> heartbeat every heartbeat_interval_seconds (lease 120 s) -> complete or fail. 409 lease_lost on heartbeat, complete or fail means the item has moved on: stop work and report nothing. Endpoint request/response shapes are also in docs/openapi.json; this file adds the per-stage payload and result contracts.",
+  "$defs": {
+    "ClaimRequest": {
+      "type": "object",
+      "properties": {
+        "capabilities": { "$ref": "#/$defs/Capabilities" },
+        "wait_seconds": { "type": "number", "minimum": 0, "maximum": 25, "default": 25 }
+      }
+    },
+    "Capabilities": {
+      "type": "object",
+      "description": "Reported on ping and claim. Items route on 'requires', a list of capability names that must all be truthy here.",
+      "properties": {
+        "videotoolbox": { "type": "boolean" },
+        "metal_whisper": { "type": "boolean" },
+        "hw_encode": { "type": "boolean" },
+        "cores": { "type": "integer" },
+        "memory_bytes": { "type": "integer" },
+        "free_disk_bytes": { "type": "integer" },
+        "max_concurrent_encodes": { "type": "integer" },
+        "os": { "type": "string" },
+        "arch": { "type": "string" },
+        "agent_version": { "type": "string" }
+      }
+    },
+    "ClaimResponse": {
+      "description": "200 with a work item, or 204 with no body when nothing is eligible.",
+      "type": "object",
+      "required": ["work_item"],
+      "properties": { "work_item": { "$ref": "#/$defs/WorkItem" } }
+    },
+    "WorkItem": {
+      "type": "object",
+      "required": ["id", "stage", "attempt", "lease_token", "lease_expires_at", "heartbeat_interval_seconds", "payload"],
+      "properties": {
+        "id": { "type": "integer" },
+        "stage": { "enum": ["fetch", "encode"], "description": "Stages a v1 worker runs. Later milestones add assets, audio, transcribe, frame." },
+        "rung": { "type": ["string", "null"] },
+        "attempt": { "type": "integer", "minimum": 1 },
+        "max_attempts": { "type": "integer" },
+        "lease_token": { "type": "string" },
+        "lease_expires_at": { "type": "string", "format": "date-time" },
+        "heartbeat_interval_seconds": { "type": "integer" },
+        "payload": { "oneOf": [{ "$ref": "#/$defs/FetchPayload" }, { "$ref": "#/$defs/EncodePayload" }] }
+      }
+    },
+    "CommonPayload": {
+      "type": "object",
+      "required": ["run_id", "video_id", "tenant_id", "timeout_seconds"],
+      "properties": {
+        "run_id": { "type": "string", "pattern": "^run_" },
+        "video_id": { "type": "string", "pattern": "^vid_" },
+        "tenant_id": { "type": "string", "pattern": "^ten_" },
+        "timeout_seconds": { "type": "integer", "description": "The worker abandons the stage after this and fails it with stage_timeout." },
+        "source_url": { "type": "string", "description": "Presigned GET URL. Present on fetch and encode. Secret: never log it." }
+      }
+    },
+    "FetchPayload": {
+      "allOf": [{ "$ref": "#/$defs/CommonPayload" }],
+      "properties": {
+        "max_source_bytes": { "type": "integer", "description": "Enforced while streaming; larger sources fail with source_too_large." }
+      }
+    },
+    "EncodePayload": {
+      "allOf": [{ "$ref": "#/$defs/CommonPayload" }],
+      "required": ["rung", "segment_seconds", "frame_rate", "filters", "has_audio", "output_prefix", "source"],
+      "properties": {
+        "rung": {
+          "type": "object",
+          "required": ["name", "width", "height", "crf", "maxrate_k", "bufsize_k", "audio_k"],
+          "properties": {
+            "name": { "type": "string", "examples": ["360p"] },
+            "width": { "type": "integer", "description": "Upright display width after rotation, even." },
+            "height": { "type": "integer" },
+            "crf": { "type": "integer" },
+            "maxrate_k": { "type": "integer" },
+            "bufsize_k": { "type": "integer" },
+            "vt_target_k": { "type": "integer" },
+            "vt_max_k": { "type": "integer" },
+            "audio_k": { "type": "integer" },
+            "first": { "type": "boolean" }
+          }
+        },
+        "segment_seconds": { "type": "integer", "const": 6 },
+        "frame_rate": { "enum": [24, 25, 30] },
+        "filters": {
+          "type": "object",
+          "properties": {
+            "deinterlace": { "type": "boolean" },
+            "tonemap_hdr": { "type": "boolean" },
+            "rotation": { "type": "integer" },
+            "constant_frame_rate": { "type": "boolean" }
+          }
+        },
+        "has_audio": { "type": "boolean" },
+        "loudness": {
+          "type": "object",
+          "description": "Optional override of the worker's loudnorm target.",
+          "properties": { "disabled": { "type": "boolean" }, "i": { "type": "number" }, "tp": { "type": "number" }, "lra": { "type": "number" } }
+        },
+        "output_prefix": { "type": "string", "description": "Bucket key prefix for this rung, ending in hls/<rung>/." },
+        "source": {
+          "type": "object",
+          "properties": { "bytes": { "type": "integer" }, "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" } }
+        }
+      }
+    },
+    "HeartbeatRequest": {
+      "type": "object",
+      "required": ["lease_token"],
+      "properties": { "lease_token": { "type": "string" }, "progress": { "type": "number", "minimum": 0, "maximum": 100 } }
+    },
+    "CompleteRequest": {
+      "type": "object",
+      "required": ["lease_token", "result"],
+      "properties": {
+        "lease_token": { "type": "string" },
+        "result": { "oneOf": [{ "$ref": "#/$defs/FetchResult" }, { "$ref": "#/$defs/EncodeResult" }] }
+      }
+    },
+    "FetchResult": {
+      "type": "object",
+      "required": ["bytes", "sha256", "probe"],
+      "properties": {
+        "bytes": { "type": "integer" },
+        "sha256": { "type": "string" },
+        "probe": { "type": "object", "description": "ffprobe -print_format json -show_format -show_streams output." },
+        "metrics": { "type": "object", "properties": { "fetch_seconds": { "type": "number" }, "probe_seconds": { "type": "number" }, "cached": { "type": "boolean" } } }
+      }
+    },
+    "EncodeResult": {
+      "type": "object",
+      "required": ["rendition"],
+      "properties": {
+        "rendition": {
+          "type": "object",
+          "description": "Read from the encoded output. Also uploaded as rendition.json beside the rung playlist.",
+          "required": ["width", "height", "codecs", "peak_bandwidth", "average_bandwidth", "playlist_path"],
+          "properties": {
+            "width": { "type": "integer" },
+            "height": { "type": "integer" },
+            "codec": { "const": "h264" },
+            "codecs": { "type": "string", "examples": ["avc1.64001e,mp4a.40.2"] },
+            "peak_bandwidth": { "type": "integer", "description": "Peak segment bitrate, bits/s (master BANDWIDTH)." },
+            "average_bandwidth": { "type": "integer", "description": "Bits/s (master AVERAGE-BANDWIDTH)." },
+            "frame_rate": { "type": "number" },
+            "bytes": { "type": "integer" },
+            "segment_count": { "type": "integer" },
+            "playlist_path": { "type": "string", "examples": ["hls/360p/index.m3u8"] }
+          }
+        },
+        "metrics": { "type": "object", "description": "encode_seconds, speed_ratio, encoder, source_cached, loudnorm; skipped: true when an earlier attempt had already published the rung." }
+      }
+    },
+    "FailRequest": {
+      "type": "object",
+      "required": ["lease_token", "error_code"],
+      "properties": {
+        "lease_token": { "type": "string" },
+        "error_code": {
+          "enum": ["source_unreachable", "source_expired", "source_too_large", "invalid_media", "encode_failed",
+                   "upload_failed", "disk_pressure", "stage_timeout", "worker_shutdown", "unsupported_stage"]
+        },
+        "message": { "type": "string", "maxLength": 2000, "description": "Must not contain the source URL." },
+        "retryable": { "type": "boolean", "description": "Retried with backoff (30 s x 2^(n-1), at most 15 min) until max_attempts; permanent failures fail the run." }
+      }
+    }
+  }
+}

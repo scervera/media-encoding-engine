@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# M1 end-to-end pipeline test on a running Compose stack (dev profile, Garage
+# bootstrapped, ALLOW_INSECURE_SOURCE_URLS=true so sources can come from Garage):
+#
+#   1. upload a fixture to a stand-in for IGLESIUM's bucket and presign it
+#   2. POST /v1/videos with the presigned URL
+#   3. the Linux worker fetches, probes and encodes one rung; the control plane
+#      publishes the master playlist
+#   4. check the status timeline, playlists, headers, and that ffprobe reads the
+#      output
+#   5. a corrupt source fails with invalid_media
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+API=${API_URL:-http://localhost:${API_PORT:-3000}}
+FIXTURE=${FIXTURE:-h264_1080p.mp4}
+SOURCES_BUCKET=${SOURCES_BUCKET:-iglesium-app-sources-dev}
+WORKER_IMAGE=${WORKER_IMAGE:-media-engine-worker:local}
+TIMEOUT=${PIPELINE_TIMEOUT:-300}
+rails() { docker compose exec -T api bin/rails "$@"; }
+fail() { echo "FAIL: $*" >&2; docker compose logs --tail 80 worker jobs >&2 || true; exit 1; }
+json() { python3 -c "import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1], {'d': d}))" "$1"; }
+
+for _ in $(seq 1 90); do curl -fsS "$API/readyz" >/dev/null 2>&1 && break; sleep 2; done
+curl -fsS "$API/readyz" >/dev/null || fail "API is not ready"
+
+# 1. Source in the stand-in app bucket, with a 24-hour presigned GET.
+presign() {
+  local fixture=$1
+  docker compose cp "fixtures/$fixture" "api:/tmp/$fixture" >/dev/null
+  rails runner "
+    storage = MediaEngine::Storage.new(bucket: '$SOURCES_BUCKET')
+    key = 'uploads/pipeline-test/$(date +%s)-$fixture'
+    storage.client.put_object(bucket: storage.bucket, key: key, body: File.binread('/tmp/$fixture'))
+    puts storage.presigned_get(key, expires_in: 24 * 3600)
+  " | tail -1
+}
+source_url=$(presign "$FIXTURE")
+echo "ok: source uploaded and presigned"
+
+key=$(rails engine:api_key:create TENANT="${BOOTSTRAP_TENANT_NAME:-iglesium}" LABEL="pipeline-$(date +%s)" SCOPES=native | tail -1)
+auth=(-H "Authorization: Bearer $key")
+
+worker_name="pipeline-linux-$(date +%s)"
+token=$(rails engine:worker:create NAME="$worker_name" KIND=linux | tail -1)
+LINUX_WORKER_TOKEN="$token" ALLOW_INSECURE_SOURCE_URLS=true docker compose --profile dev up -d --no-build --force-recreate worker >/dev/null 2>&1
+
+# 2. Create the video.
+ref="pipeline-$(date +%s)"
+created=$(curl -fsS "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $ref" "$API/v1/videos" \
+  -d "{\"source_url\": \"$source_url\", \"external_ref\": \"$ref\", \"metadata\": {\"title\": \"Pipeline test\"}}")
+video_id=$(echo "$created" | json "d['id']")
+[ "$(echo "$created" | json "d['status']")" = "processing" ] || fail "new video is not processing: $created"
+echo "$created" | grep -q "X-Amz-Signature" && fail "the response leaked the presigned source URL"
+echo "ok: created $video_id"
+
+# 3. Wait for it.
+started=$(date +%s)
+status=processing
+while [ $(( $(date +%s) - started )) -lt "$TIMEOUT" ]; do
+  video=$(curl -fsS "${auth[@]}" "$API/v1/videos/$video_id")
+  status=$(echo "$video" | json "d['status']")
+  case "$status" in ready|failed) break ;; esac
+  sleep 2
+done
+elapsed=$(( $(date +%s) - started ))
+[ "$status" = "ready" ] || fail "video is $status after ${elapsed}s: $video"
+echo "ok: ready in ${elapsed}s"
+
+# 4. Check the record.
+echo "$video" | json "d['playable_at'] is not None and d['ready_at'] is not None" | grep -q True || fail "missing timestamps"
+stages=$(echo "$video" | json "' '.join(sorted(s['stage'] + ':' + s['status'] for s in d['run']['stages']))")
+for stage in fetch probe encode publish; do
+  echo "$stages" | grep -q "$stage:succeeded" || fail "stage $stage did not succeed: $stages"
+done
+rendition=$(echo "$video" | json "d['renditions'][0]")
+echo "$video" | json "d['renditions'][0]['codecs'].startswith('avc1.64') and d['renditions'][0]['height'] == 360" | grep -q True \
+  || fail "unexpected rendition: $rendition"
+echo "ok: timeline $stages"
+
+# Read the outputs and their headers from the bucket.
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+chmod 755 "$out"
+remote="/tmp/pipeline-$video_id"
+rails runner "
+  run = Video.find_by!(public_id: '$video_id').current_run
+  storage = MediaEngine::Storage.default
+  storage.client.list_objects_v2(bucket: storage.bucket, prefix: run.output_prefix).contents.each do |object|
+    path = object.key.delete_prefix(run.output_prefix)
+    response = storage.client.get_object(bucket: storage.bucket, key: object.key)
+    FileUtils.mkdir_p(File.dirname(File.join('$remote', path)))
+    File.binwrite(File.join('$remote', path), response.body.read)
+    puts [path, response.content_type, response.cache_control].join('|')
+  end
+" > "$out/objects"
+grep -q "^hls/master.m3u8|" "$out/objects" || fail "no master playlist: $(cat "$out/objects")"
+
+check_headers() {
+  grep -qxF "$1|$2|$3" "$out/objects" || fail "$1 headers: $(grep "^$1|" "$out/objects")"
+}
+check_headers hls/master.m3u8 application/vnd.apple.mpegurl "public, max-age=300"
+check_headers hls/360p/index.m3u8 application/vnd.apple.mpegurl "public, max-age=300"
+check_headers hls/360p/init.mp4 video/mp4 "public, max-age=31536000, immutable"
+check_headers hls/360p/seg_00001.m4s video/mp4 "public, max-age=31536000, immutable"
+echo "ok: object headers ($(wc -l < "$out/objects") objects)"
+
+docker compose cp "api:$remote/." "$out/" >/dev/null
+docker compose exec -T api rm -rf "$remote"
+grep -q '#EXT-X-INDEPENDENT-SEGMENTS' "$out/hls/master.m3u8" || fail "master lacks INDEPENDENT-SEGMENTS"
+grep -q 'CODECS="avc1.64[0-9a-f]*,mp4a.40.2"' "$out/hls/master.m3u8" || fail "master CODECS: $(cat "$out/hls/master.m3u8")"
+grep -q 'RESOLUTION=640x360' "$out/hls/master.m3u8" || fail "master RESOLUTION: $(cat "$out/hls/master.m3u8")"
+tail -1 "$out/hls/360p/index.m3u8" | grep -q '#EXT-X-ENDLIST' || fail "rung playlist lacks ENDLIST"
+probe=$(docker run --rm --read-only --network none -v "$out:/o:ro" --entrypoint ffprobe "$WORKER_IMAGE" \
+  -v error -allowed_extensions ALL -show_entries stream=codec_name,width,height,sample_rate,channels:format=duration \
+  -of compact=p=0 /o/hls/master.m3u8)
+echo "$probe" | grep -q "codec_name=h264|width=640|height=360" || fail "ffprobe video: $probe"
+echo "$probe" | grep -q "codec_name=aac|sample_rate=48000|channels=2" || fail "ffprobe audio: $probe"
+echo "ok: master playlist plays in ffprobe ($(echo "$probe" | grep -o 'duration=[0-9.]*' | head -1))"
+
+# 5. A corrupt source fails cleanly.
+bad_url=$(presign corrupt.mp4)
+bad=$(curl -fsS "${auth[@]}" -H "Content-Type: application/json" "$API/v1/videos" -d "{\"source_url\": \"$bad_url\"}" | json "d['id']")
+for _ in $(seq 1 60); do
+  bad_video=$(curl -fsS "${auth[@]}" "$API/v1/videos/$bad")
+  [ "$(echo "$bad_video" | json "d['status']")" = "failed" ] && break
+  sleep 2
+done
+[ "$(echo "$bad_video" | json "(d['error'] or {}).get('code')")" = "invalid_media" ] || fail "corrupt source: $bad_video"
+echo "ok: corrupt source fails with invalid_media"
+
+echo "Pipeline test passed"
