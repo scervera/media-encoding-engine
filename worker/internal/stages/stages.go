@@ -28,6 +28,9 @@ type Runner struct {
 	Source     source.Options
 	HTTP       *http.Client
 	Loudness   media.Loudness
+	// VideoToolbox encodes in hardware. The host must have passed the check in
+	// media.Tools.HasVideoToolbox.
+	VideoToolbox bool
 	// UploadConcurrency is how many segment uploads run at once per encode.
 	UploadConcurrency int
 	// PollInterval is how often the encode stage looks for finished segments.

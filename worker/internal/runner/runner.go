@@ -8,7 +8,6 @@ import (
 	"errors"
 	"log/slog"
 	"math"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -33,9 +32,11 @@ type Executor interface {
 
 // Runner drives the agent until its context is canceled.
 type Runner struct {
-	Client       Client
-	Executor     Executor
-	Capabilities protocol.Capabilities
+	Client   Client
+	Executor Executor
+	// Capabilities is called for every check-in and claim, so values such as free
+	// disk stay current.
+	Capabilities func() protocol.Capabilities
 	// Slots is how many items run at once (MAX_CONCURRENT_ENCODES).
 	Slots int
 	// ClaimWait is how long each claim long-polls.
@@ -45,18 +46,6 @@ type Runner struct {
 	// AfterItem runs after every item (housekeeping such as pruning caches).
 	AfterItem func()
 	Log       *slog.Logger
-}
-
-// DetectCapabilities reports what this host can do. M2 adds VideoToolbox and
-// Metal detection on macOS.
-func DetectCapabilities(agentVersion string, maxConcurrentEncodes int) protocol.Capabilities {
-	return protocol.Capabilities{
-		Cores:                runtime.NumCPU(),
-		MaxConcurrentEncodes: maxConcurrentEncodes,
-		OS:                   runtime.GOOS,
-		Arch:                 runtime.GOARCH,
-		AgentVersion:         agentVersion,
-	}
 }
 
 // ErrRejected means the engine refused the worker (bad token or protocol version).
@@ -93,7 +82,7 @@ func (r *Runner) Run(ctx context.Context) error {
 func (r *Runner) checkIn(ctx context.Context) error {
 	delay := time.Second
 	for {
-		resp, err := r.Client.Ping(ctx, r.Capabilities)
+		resp, err := r.Client.Ping(ctx, r.Capabilities())
 		if err == nil {
 			r.Log.Info("checked in", "worker", resp.Worker)
 			return nil
@@ -116,7 +105,7 @@ func (r *Runner) loop(ctx context.Context, slot int) error {
 	log := r.Log.With("slot", slot)
 	delay := time.Second
 	for ctx.Err() == nil {
-		item, err := r.Client.Claim(ctx, r.Capabilities, r.claimWait())
+		item, err := r.Client.Claim(ctx, r.Capabilities(), r.claimWait())
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil

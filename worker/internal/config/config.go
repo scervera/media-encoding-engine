@@ -22,6 +22,13 @@ type Config struct {
 
 	FFmpegPath  string
 	FFprobePath string
+	// WhisperPath is whisper.cpp's command-line program, used from M4 on.
+	WhisperPath string
+
+	// LogFile, when set, gets the log instead of stdout, rotated by size.
+	LogFile string
+	// VideoToolboxDisabled keeps a Mac on software encoding.
+	VideoToolboxDisabled bool
 
 	S3Endpoint        string
 	S3Region          string
@@ -58,6 +65,8 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		MaxConcurrentEncodes: 1,
 		FFmpegPath:           valueOr(getenv("FFMPEG_PATH"), "ffmpeg"),
 		FFprobePath:          valueOr(getenv("FFPROBE_PATH"), "ffprobe"),
+		WhisperPath:          valueOr(getenv("WHISPER_CPP_PATH"), "whisper-cli"),
+		LogFile:              getenv("LOG_FILE"),
 		S3Endpoint:           getenv("S3_ENDPOINT"),
 		S3Region:             valueOr(getenv("S3_REGION"), "auto"),
 		OutputBucket:         getenv("OUTPUT_BUCKET"),
@@ -94,6 +103,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	parseBool("S3_FORCE_PATH_STYLE", &cfg.S3ForcePathStyle)
 	parseBool("ALLOW_INSECURE_SOURCE_URLS", &cfg.AllowInsecureSourceURLs)
 	parseBool("LOUDNORM_DISABLED", &cfg.LoudnormDisabled)
+	parseBool("VIDEOTOOLBOX_DISABLED", &cfg.VideoToolboxDisabled)
 
 	if v := getenv("MAX_CONCURRENT_ENCODES"); v != "" {
 		n, err := strconv.Atoi(v)

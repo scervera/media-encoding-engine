@@ -24,7 +24,7 @@ func valueAfter(args []string, flag string) string {
 }
 
 func TestX264ArgsFollowTheSpec(t *testing.T) {
-	args := X264Args(spec())
+	args := EncodeArgs(spec())
 	want := map[string]string{
 		"-c:v": "libx264", "-preset": "veryfast", "-profile:v": "high", "-pix_fmt": "yuv420p", "-crf": "24",
 		"-maxrate": "800k", "-bufsize": "1600k", "-force_key_frames": "expr:gte(t,n_forced*6)", "-sc_threshold": "0",
@@ -49,7 +49,7 @@ func TestX264ArgsFollowTheSpec(t *testing.T) {
 func TestX264ArgsWithoutAudio(t *testing.T) {
 	s := spec()
 	s.HasAudio = false
-	args := X264Args(s)
+	args := EncodeArgs(s)
 	for _, flag := range []string{"-c:a", "-af", "-b:a"} {
 		if slices.Contains(args, flag) {
 			t.Errorf("video-only output should not set %s", flag)
@@ -57,6 +57,32 @@ func TestX264ArgsWithoutAudio(t *testing.T) {
 	}
 	if slices.Contains(args, "0:a:0") {
 		t.Error("video-only output should not map audio")
+	}
+}
+
+func TestVideoToolboxArgs(t *testing.T) {
+	s := spec()
+	s.Encoder = VideoToolbox
+	s.Rung.VTTargetK, s.Rung.VTMaxK = 800, 1200
+	args := EncodeArgs(s)
+	want := map[string]string{
+		"-hwaccel": "videotoolbox", "-c:v": "h264_videotoolbox", "-allow_sw": "0", "-profile:v": "high",
+		"-b:v": "800k", "-maxrate": "1200k", "-bufsize": "2400k", "-g": "540",
+		"-force_key_frames": "expr:gte(t,n_forced*6)",
+	}
+	for flag, value := range want {
+		if got := valueAfter(args, flag); got != value {
+			t.Errorf("%s = %q, want %q", flag, got, value)
+		}
+	}
+	if slices.Contains(args, "-crf") || slices.Contains(args, "-preset") {
+		t.Errorf("x264 options leaked into the hardware encode: %v", args)
+	}
+	if slices.Index(args, "-hwaccel") > slices.Index(args, "-i") {
+		t.Error("-hwaccel is an input option and must come before -i")
+	}
+	if slices.Contains(EncodeArgs(spec()), "-hwaccel") {
+		t.Error("software encodes must not ask for hardware decode")
 	}
 }
 

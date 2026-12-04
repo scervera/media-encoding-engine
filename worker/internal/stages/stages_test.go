@@ -136,7 +136,8 @@ func encodeItem(url, sha string, rung media.Rung, filters media.Filters, hasAudi
 }
 
 func rung(name string, width, height int) media.Rung {
-	return media.Rung{Name: name, Width: width, Height: height, CRF: 24, MaxrateK: 800, BufsizeK: 1600, AudioK: 64}
+	return media.Rung{Name: name, Width: width, Height: height, CRF: 24, MaxrateK: 800, BufsizeK: 1600,
+		VTTargetK: 800, VTMaxK: 1200, AudioK: 64}
 }
 
 func runEncode(t *testing.T, r *Runner, payload map[string]any) (Rendition, map[string]any) {
@@ -244,8 +245,25 @@ func TestEncodeRefetchesOnAnotherWorkerAndChecksTheHash(t *testing.T) {
 	}
 }
 
+func requireVideoToolbox(t *testing.T) {
+	t.Helper()
+	requireFFmpeg(t)
+	if !(media.Tools{FFmpeg: "ffmpeg"}).HasVideoToolbox(context.Background()) {
+		t.Skip("no VideoToolbox hardware encoder here")
+	}
+}
+
 func TestNormalizations(t *testing.T) {
 	requireFFmpeg(t)
+	testNormalizations(t, false)
+}
+
+func TestNormalizationsWithVideoToolbox(t *testing.T) {
+	requireVideoToolbox(t)
+	testNormalizations(t, true)
+}
+
+func testNormalizations(t *testing.T, videoToolbox bool) {
 	srv := fixtureServer(t)
 	cases := []struct {
 		fixture  string
@@ -267,6 +285,7 @@ func TestNormalizations(t *testing.T) {
 		t.Run(tc.fixture, func(t *testing.T) {
 			store := newMemStore()
 			r := newRunner(t, store)
+			r.VideoToolbox = videoToolbox
 			url := srv.URL + "/" + tc.fixture
 			f := runFetch(t, r, url)
 			rendition, metrics := runEncode(t, r, encodeItem(url, f.SHA256, tc.rung, tc.filters, tc.hasAudio))
@@ -283,6 +302,93 @@ func TestNormalizations(t *testing.T) {
 				t.Errorf("60 s at 6 s segments should be 10 segments, got %d", rendition.SegmentCount)
 			}
 		})
+	}
+}
+
+// Rungs of one ladder may come from different encoders (a Mac and a Linux
+// worker share the queue), so a player must be able to switch between them at
+// any segment: same cut points, same start time, every segment on a keyframe.
+func TestVideoToolboxAndX264RungsAlign(t *testing.T) {
+	requireVideoToolbox(t)
+	srv := fixtureServer(t)
+	url := srv.URL + "/silence_60s.mp4"
+	timeline := func(videoToolbox bool, r media.Rung, encoder string) string {
+		store := newMemStore()
+		runner := newRunner(t, store)
+		runner.VideoToolbox = videoToolbox
+		f := runFetch(t, runner, url)
+		_, metrics := runEncode(t, runner, encodeItem(url, f.SHA256, r, media.Filters{}, true))
+		if metrics["encoder"] != encoder {
+			t.Fatalf("encoded with %v, want %s", metrics["encoder"], encoder)
+		}
+		dir := t.TempDir()
+		for key, data := range store.objects {
+			_ = os.WriteFile(filepath.Join(dir, filepath.Base(key)), data, 0o600)
+		}
+		out, err := exec.Command("ffprobe", "-v", "error", "-select_streams", "v", "-skip_frame", "nokey",
+			"-show_entries", "frame=pts_time", "-of", "csv=p=0", filepath.Join(dir, "index.m3u8")).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var keyframes []string
+		for _, field := range strings.FieldsFunc(string(out), func(r rune) bool { return r == '\n' || r == ',' }) {
+			keyframes = append(keyframes, strings.TrimSpace(field))
+		}
+		playlist, err := media.ParsePlaylist(string(store.objects[prefix+r.Name+"/index.m3u8"]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(keyframes) != len(playlist.Segments) {
+			t.Errorf("%s: %d keyframes for %d segments", encoder, len(keyframes), len(playlist.Segments))
+		}
+		return fmt.Sprint(keyframes, playlist.Segments)
+	}
+	hardware := timeline(true, rung("360p", 640, 360), "h264_videotoolbox")
+	software := timeline(false, rung("240p", 426, 240), "libx264")
+	if hardware != software {
+		t.Errorf("rungs do not align:\n%s\n%s", hardware, software)
+	}
+}
+
+// Output is tagged BT.709. HD sources without a colour tag are BT.709 already and
+// must keep their exact values; ffmpeg would otherwise convert them from BT.601.
+func TestUntaggedHDKeepsItsColours(t *testing.T) {
+	requireFFmpeg(t)
+	dir := t.TempDir()
+	source := filepath.Join(dir, "red.mp4")
+	if out, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:size=1280x720:rate=30:duration=1,format=yuv420p",
+		"-c:v", "libx264", "-qp", "10", source).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	luma := func(args ...string) int {
+		out, err := exec.Command("ffmpeg", append(append([]string{"-v", "error"}, args...),
+			"-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-")...).Output()
+		if err != nil || len(out) == 0 {
+			t.Fatal(err)
+		}
+		return int(out[0])
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	store := newMemStore()
+	r := newRunner(t, store)
+	f := runFetch(t, r, srv.URL+"/red.mp4")
+	runEncode(t, r, encodeItem(srv.URL+"/red.mp4", f.SHA256, rung("720p", 1280, 720), media.Filters{}, false))
+	for key, data := range store.objects {
+		_ = os.WriteFile(filepath.Join(dir, filepath.Base(key)), data, 0o600)
+	}
+	want, got := luma("-i", source), luma("-i", filepath.Join(dir, "index.m3u8"))
+	if got < want-2 || got > want+2 {
+		t.Errorf("red has luma %d after encoding, %d in the source", got, want)
+	}
+}
+
+func TestRetriesFallBackToSoftware(t *testing.T) {
+	r := &Runner{VideoToolbox: true}
+	for attempt, want := range map[int]media.Encoder{1: media.VideoToolbox, 2: media.X264} {
+		if got := r.encoder(&protocol.WorkItem{Attempt: attempt}); got != want {
+			t.Errorf("attempt %d uses %s, want %s", attempt, got, want)
+		}
 	}
 }
 

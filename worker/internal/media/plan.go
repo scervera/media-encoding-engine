@@ -46,8 +46,18 @@ func (l Loudness) WithDefaults() Loudness {
 	return l
 }
 
+// Encoder is the H.264 encoder a rung is encoded with, by its ffmpeg name.
+type Encoder string
+
+const (
+	X264         Encoder = "libx264"
+	VideoToolbox Encoder = "h264_videotoolbox"
+)
+
 // EncodeSpec is everything one rung's ffmpeg run needs.
 type EncodeSpec struct {
+	// Encoder is the video encoder. Empty means X264.
+	Encoder        Encoder
 	Source         string
 	OutDir         string
 	Rung           Rung
@@ -55,6 +65,8 @@ type EncodeSpec struct {
 	SegmentSeconds int
 	Filters        Filters
 	HasAudio       bool
+	// UntaggedHD comes from the source's ProbeSummary.
+	UntaggedHD bool
 	// Loudnorm is the measured second-pass filter, or "" to skip normalization.
 	Loudnorm string
 }

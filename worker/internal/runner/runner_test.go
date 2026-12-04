@@ -129,7 +129,8 @@ func runUntil(t *testing.T, r *Runner, client *fakeClient, done func([]call) boo
 func newRunner(client *fakeClient, exec Executor) *Runner {
 	return &Runner{
 		Client: client, Executor: exec, Slots: 1, ClaimWait: time.Millisecond,
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Capabilities: func() protocol.Capabilities { return protocol.Capabilities{} },
+		Log:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 }
 

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.iglesium.media-worker</string>
+  <key>ProgramArguments</key>
+  <array><string>/usr/local/media-engine/run-worker.sh</string></array>
+  <key>UserName</key><string>_mediaengine</string>
+  <key>GroupName</key><string>_mediaengine</string>
+  <key>WorkingDirectory</key><string>/usr/local/media-engine</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <!-- Time to hand leased items back to the engine after SIGTERM. -->
+  <key>ExitTimeOut</key><integer>60</integer>
+  <!-- launchd throttles the CPU and disk of other process types. -->
+  <key>ProcessType</key><string>Interactive</string>
+  <key>SoftResourceLimits</key>
+  <dict><key>NumberOfFiles</key><integer>4096</integer></dict>
+  <!-- Only startup errors and crashes. The agent writes and rotates worker.log. -->
+  <key>StandardOutPath</key><string>/usr/local/media-engine/log/launchd.log</string>
+  <key>StandardErrorPath</key><string>/usr/local/media-engine/log/launchd.log</string>
+</dict>
+</plist>

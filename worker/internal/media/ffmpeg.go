@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/scervera/media-encoding-engine/worker/internal/failure"
 )
@@ -53,16 +54,22 @@ func (t Tools) Probe(ctx context.Context, file string) (json.RawMessage, error) 
 // ProbeSummary is the part of ffprobe output the worker itself uses.
 type ProbeSummary struct {
 	Duration float64
+	// UntaggedHD is true for HD video that does not say which YUV matrix it uses.
+	UntaggedHD bool
 }
 
-// Summarize extracts the duration from ffprobe JSON.
+// Summarize extracts what the worker needs from ffprobe JSON.
 func Summarize(probe json.RawMessage) ProbeSummary {
 	var p struct {
 		Format struct {
 			Duration string `json:"duration"`
 		} `json:"format"`
 		Streams []struct {
-			Duration string `json:"duration"`
+			Duration   string `json:"duration"`
+			CodecType  string `json:"codec_type"`
+			Width      int    `json:"width"`
+			Height     int    `json:"height"`
+			ColorSpace string `json:"color_space"`
 		} `json:"streams"`
 	}
 	_ = json.Unmarshal(probe, &p)
@@ -74,7 +81,15 @@ func Summarize(probe json.RawMessage) ProbeSummary {
 			}
 		}
 	}
-	return ProbeSummary{Duration: d}
+	summary := ProbeSummary{Duration: d}
+	for _, s := range p.Streams {
+		if s.CodecType == "video" {
+			untagged := s.ColorSpace == "" || s.ColorSpace == "unknown"
+			summary.UntaggedHD = untagged && min(s.Width, s.Height) > 576
+			break
+		}
+	}
+	return summary
 }
 
 // LoudnessMeasurement is loudnorm's first-pass output.
@@ -148,6 +163,11 @@ func VideoFilters(spec EncodeSpec) string {
 	if spec.Filters.TonemapHDR {
 		chain = append(chain, TonemapChain)
 	}
+	if spec.UntaggedHD && !spec.Filters.TonemapHDR {
+		// Output is tagged BT.709. ffmpeg takes untagged video for BT.601 and would
+		// convert it, but untagged HD is BT.709 already: label it, don't convert.
+		chain = append(chain, "setparams=colorspace=bt709")
+	}
 	if spec.FrameRate > 0 {
 		chain = append(chain, fmt.Sprintf("fps=%d", spec.FrameRate))
 	}
@@ -159,9 +179,16 @@ func VideoFilters(spec EncodeSpec) string {
 	return strings.Join(chain, ",")
 }
 
-// X264Args is one rung's software encode to CMAF HLS. ffmpeg runs with its
-// working directory set to OutDir, so output names are relative.
-func X264Args(spec EncodeSpec) []string {
+// timestampOffset is added to every output timestamp. Encoders reorder frames
+// by different amounts (x264 two, VideoToolbox none or one), and ffmpeg shifts a
+// whole output to keep its first decode time from going negative. Without the
+// offset, rungs from different encoders start up to 45 ms apart and a player
+// switching between them jumps (docs/decisions/0006-videotoolbox-encode.md).
+const timestampOffset = "0.2"
+
+// EncodeArgs is one rung's encode to CMAF HLS. ffmpeg runs with its working
+// directory set to OutDir, so output names are relative.
+func EncodeArgs(spec EncodeSpec) []string {
 	segment := spec.SegmentSeconds
 	if segment <= 0 {
 		segment = 6
@@ -169,22 +196,25 @@ func X264Args(spec EncodeSpec) []string {
 	abs, _ := filepath.Abs(spec.Source)
 	args := []string{
 		"-hide_banner", "-nostdin", "-y", "-nostats", "-loglevel", "error", "-progress", "pipe:1",
-		"-protocol_whitelist", "file", "-i", "file:" + abs,
-		"-map", "0:v:0",
 	}
+	if spec.Encoder == VideoToolbox {
+		// Decodes in hardware when the codec allows and in software otherwise;
+		// frames come back to memory, so the same filters apply either way.
+		args = append(args, "-hwaccel", "videotoolbox")
+	}
+	args = append(args, "-protocol_whitelist", "file", "-i", "file:"+abs, "-map", "0:v:0")
 	if spec.HasAudio {
 		args = append(args, "-map", "0:a:0")
 	}
+	args = append(args, "-map_metadata", "-1", "-map_chapters", "-1", "-vf", VideoFilters(spec))
+	if spec.Encoder == VideoToolbox {
+		args = append(args, videoToolboxArgs(spec, segment)...)
+	} else {
+		args = append(args, x264Args(spec)...)
+	}
 	args = append(args,
-		"-map_metadata", "-1", "-map_chapters", "-1",
-		"-vf", VideoFilters(spec),
-		"-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-pix_fmt", "yuv420p",
-		"-crf", strconv.Itoa(spec.Rung.CRF),
-		"-maxrate", fmt.Sprintf("%dk", spec.Rung.MaxrateK),
-		"-bufsize", fmt.Sprintf("%dk", spec.Rung.BufsizeK),
 		"-force_key_frames", fmt.Sprintf("expr:gte(t,n_forced*%d)", segment),
-		"-sc_threshold", "0",
-		"-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+		"-color_range", "tv", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
 	)
 	if spec.HasAudio {
 		if spec.Loudnorm != "" {
@@ -192,13 +222,52 @@ func X264Args(spec EncodeSpec) []string {
 		}
 		args = append(args, "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", fmt.Sprintf("%dk", spec.Rung.AudioK))
 	}
-	args = append(args,
+	return append(args,
+		"-output_ts_offset", timestampOffset,
 		"-f", "hls", "-hls_time", strconv.Itoa(segment), "-hls_playlist_type", "vod",
 		"-hls_segment_type", "fmp4", "-hls_flags", "independent_segments",
 		"-hls_fmp4_init_filename", "init.mp4", "-start_number", "1",
 		"-hls_segment_filename", "seg_%05d.m4s", "index.m3u8",
 	)
-	return args
+}
+
+func x264Args(spec EncodeSpec) []string {
+	return []string{
+		"-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-pix_fmt", "yuv420p",
+		"-crf", strconv.Itoa(spec.Rung.CRF),
+		"-maxrate", fmt.Sprintf("%dk", spec.Rung.MaxrateK),
+		"-bufsize", fmt.Sprintf("%dk", spec.Rung.BufsizeK),
+		"-sc_threshold", "0",
+	}
+}
+
+// videoToolboxArgs uses a target and a maximum bitrate: hardware H.264 has no
+// CRF mode. -g must be longer than a segment. ffmpeg's default (12 frames) wastes
+// bits on keyframes, and a GOP of exactly one segment adds a second keyframe just
+// before the forced one when B-frames are on.
+func videoToolboxArgs(spec EncodeSpec, segment int) []string {
+	frameRate := spec.FrameRate
+	if frameRate <= 0 {
+		frameRate = 30
+	}
+	return []string{
+		"-c:v", string(VideoToolbox), "-allow_sw", "0", "-profile:v", "high", "-pix_fmt", "yuv420p",
+		"-b:v", fmt.Sprintf("%dk", spec.Rung.VTTargetK),
+		"-maxrate", fmt.Sprintf("%dk", spec.Rung.VTMaxK),
+		"-bufsize", fmt.Sprintf("%dk", spec.Rung.VTMaxK*2),
+		"-g", strconv.Itoa(3 * segment * frameRate), "-bf", "2",
+	}
+}
+
+// HasVideoToolbox reports whether this host can really encode H.264 in hardware,
+// by encoding a few frames. The encoder being compiled in is not enough: it can
+// be missing in a VM or unavailable to a background user.
+func (t Tools) HasVideoToolbox(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, t.FFmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
+		"-f", "lavfi", "-i", "color=size=640x360:rate=30:duration=0.5", "-pix_fmt", "yuv420p",
+		"-c:v", string(VideoToolbox), "-allow_sw", "0", "-b:v", "800k", "-f", "null", "-").Run() == nil
 }
 
 // Progress is a parsed -progress block.
@@ -234,7 +303,7 @@ func ReadProgress(r io.Reader, fn func(Progress)) {
 
 // Encode runs ffmpeg for one rung, calling progress as it goes.
 func (t Tools) Encode(ctx context.Context, spec EncodeSpec, progress func(Progress)) error {
-	cmd := exec.CommandContext(ctx, t.FFmpeg, X264Args(spec)...)
+	cmd := exec.CommandContext(ctx, t.FFmpeg, EncodeArgs(spec)...)
 	cmd.Dir = spec.OutDir
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

@@ -9,3 +9,5 @@ decisions D1–D13 are in [implementation-plan.md](../implementation-plan.md).
 | [0002](0002-publish-as-a-control-job.md) | Publish runs on the control plane, not on a worker | Accepted (M1) |
 | [0003](0003-ffmpeg-from-debian.md) | Linux worker ffmpeg comes from Debian, pinned, not a static build | Accepted (M1) |
 | [0004](0004-claim-acknowledgement.md) | Claimed items get a short lease until the worker acknowledges | Accepted (M1) |
+| [0005](0005-mac-ffmpeg.md) | The Mac worker's ffmpeg is built from pinned source | Accepted (M2) |
+| [0006](0006-videotoolbox-encode.md) | VideoToolbox encode settings, and what lets encoders share a ladder | Accepted (M2) |

@@ -122,6 +122,8 @@ Each milestone is a thin vertical slice that ends in a demonstrable state. Miles
 
 **Exit:** benchmark doc committed. The Mac agent and the Linux worker share one queue.
 
+**Built on a MacBook Pro (M4 Pro).** A native Mac agent and the Linux worker shared one queue, and a ladder with rungs from both lined up exactly. See decisions 0005 and 0006, the [benchmark](benchmarks/2026-12-04-m4-pro-encode.md) and the [runbook](runbooks/mac-worker.md). Left for the Mac Studio (January 2027): run `install.sh` for the first time, confirm VideoToolbox works for the launchd user, and re-run the benchmark, with real sermon footage.
+
 ### M3: Full ladder and progressive publishing
 
 - Fast lane: the first rung publishes a master listing only that rung, and the video becomes `playable`. The remaining rungs run in parallel. Each publish rebuilds the master. The last one makes the video `ready`.

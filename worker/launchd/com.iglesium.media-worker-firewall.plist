@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.iglesium.media-worker-firewall</string>
+  <!-- -E turns pf on if it is off. The anchor sits under com.apple/*, which the
+       stock /etc/pf.conf already evaluates, so that file stays untouched. -->
+  <key>ProgramArguments</key>
+  <array>
+    <string>/sbin/pfctl</string><string>-E</string>
+    <string>-a</string><string>com.apple/media-engine</string>
+    <string>-f</string><string>/usr/local/media-engine/pf.conf</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+</dict>
+</plist>

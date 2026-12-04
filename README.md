@@ -15,9 +15,10 @@ transcript, with outputs on Cloudflare R2. It replaces Cloudflare Stream.
 M1 is done: `POST /v1/videos` with a presigned source URL runs fetch, probe, one
 software (x264) rung as CMAF HLS with 6-second segments, and publish. The video
 becomes `playable` and then `ready` with a master playlist in the output bucket.
-The full ladder (`PIPELINE_MAX_RUNGS`), the Mac worker, thumbnails, audio,
-transcripts, webhooks, playback and the Stream compatibility layer follow in
-M2–M8 ([plan](docs/implementation-plan.md)).
+M2 adds the Mac worker with hardware encoding, built and tested on a MacBook Pro;
+its install on the Mac Studio is still to do. The full ladder (`PIPELINE_MAX_RUNGS`),
+thumbnails, audio, transcripts, webhooks, playback and the Stream compatibility layer
+follow in M3–M8 ([plan](docs/implementation-plan.md)).
 
 ## Layout
 
@@ -28,7 +29,7 @@ M2–M8 ([plan](docs/implementation-plan.md)).
 | `infra/` | Garage config for dev and CI; R2, CORS and DNS config arrive in M5 |
 | `scripts/` | Setup, Garage bootstrap, smoke and pipeline tests, fixture generation |
 | `fixtures/` | Short test videos for the normalization cases (HDR, interlaced, rotated, VFR, no audio, silence, corrupt) |
-| `docs/` | Plan, OpenAPI, Stream inventory, and later benchmarks and runbooks |
+| `docs/` | Plan, OpenAPI, Stream inventory, decisions, benchmarks and runbooks |
 
 ## Run it locally
 
@@ -101,8 +102,12 @@ The worker needs `ENGINE_API_URL`, `WORKER_TOKEN`, and bucket-scoped storage
 credentials (`S3_ENDPOINT`, `OUTPUT_BUCKET`, `R2_ACCESS_KEY_ID`,
 `R2_SECRET_ACCESS_KEY`). Optional: `MAX_CONCURRENT_ENCODES`, `SCRATCH_DIR`,
 `SOURCE_CACHE_TTL`, `LOUDNORM_I`/`TP`/`LRA`/`DISABLED`, `FFMPEG_PATH`,
-`FFPROBE_PATH`. The Linux image pins ffmpeg 7.1.5 from Debian
-([decision 0003](docs/decisions/0003-ffmpeg-from-debian.md)).
+`FFPROBE_PATH`, `LOG_FILE`, `VIDEOTOOLBOX_DISABLED`. The Linux image pins ffmpeg
+7.1.5 from Debian ([decision 0003](docs/decisions/0003-ffmpeg-from-debian.md)).
+
+On a Mac the agent detects VideoToolbox and encodes in hardware.
+`worker-agent -capabilities` prints what it found. Installing it as a service:
+[`docs/runbooks/mac-worker.md`](docs/runbooks/mac-worker.md).
 
 `scripts/make-fixtures.sh` regenerates `fixtures/` and the probe JSON used by the
 API's plan specs.

@@ -82,11 +82,12 @@ func (r *Runner) encode(ctx context.Context, item *protocol.WorkItem, report fun
 	if err != nil {
 		return nil, err
 	}
-	duration := media.Summarize(probe).Duration
+	summary := media.Summarize(probe)
+	duration := summary.Duration
 
 	spec := media.EncodeSpec{
 		Source: src.Path, Rung: p.Rung, FrameRate: p.FrameRate, SegmentSeconds: p.SegmentSeconds,
-		Filters: p.Filters, HasAudio: p.HasAudio,
+		Filters: p.Filters, HasAudio: p.HasAudio, Encoder: r.encoder(item), UntaggedHD: summary.UntaggedHD,
 	}
 	if p.HasAudio {
 		spec.Loudnorm, err = r.loudnorm(ctx, filepath.Dir(src.Path), p.Loudness)
@@ -153,14 +154,23 @@ func (r *Runner) encode(ctx context.Context, item *protocol.WorkItem, report fun
 		speed = duration / encodeSeconds
 	}
 	r.Log.Info("rung encoded", "run_id", p.RunID, "rung", p.Rung.Name, "segments", rendition.SegmentCount,
-		"encode_seconds", round(encodeSeconds), "speed_ratio", round(speed), "source_cached", cached)
+		"encode_seconds", round(encodeSeconds), "speed_ratio", round(speed), "encoder", spec.Encoder, "source_cached", cached)
 	return map[string]any{
 		"rendition": rendition,
 		"metrics": map[string]any{
 			"encode_seconds": round(encodeSeconds), "speed_ratio": round(speed),
-			"encoder": "libx264", "source_cached": cached, "loudnorm": spec.Loudnorm != "",
+			"encoder": string(spec.Encoder), "source_cached": cached, "loudnorm": spec.Loudnorm != "",
 		},
 	}, nil
+}
+
+// encoder picks hardware when the host has it. A retried item uses x264, so one
+// source VideoToolbox cannot handle still gets encoded.
+func (r *Runner) encoder(item *protocol.WorkItem) media.Encoder {
+	if r.VideoToolbox && item.Attempt <= 1 {
+		return media.VideoToolbox
+	}
+	return media.X264
 }
 
 func (r *Runner) alreadyPublished(ctx context.Context, playlistKey, renditionKey string) (*Rendition, error) {
