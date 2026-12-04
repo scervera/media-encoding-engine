@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches: [master, "claude/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: API (Rails)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: api
+    services:
+      postgres:
+        image: postgres:17.12-alpine
+        env:
+          POSTGRES_USER: engine
+          POSTGRES_PASSWORD: engine
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U engine" --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      RAILS_ENV: test
+      DB_HOST: localhost
+      DB_USER: engine
+      DB_PASSWORD: engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          working-directory: api
+          bundler-cache: true
+      - name: Lint
+        run: bundle exec rubocop
+      - name: Security scan
+        run: |
+          bundle exec brakeman --quiet --no-pager --exit-on-warn --exit-on-error
+          bundle exec bundler-audit check --update
+      - name: Database
+        run: bin/rails db:create db:schema:load
+      - name: Tests
+        run: bundle exec rspec
+      - name: OpenAPI document is current
+        run: |
+          bin/rails rswag:specs:swaggerize
+          git diff --exit-code ../docs/openapi.json || (echo "docs/openapi.json is stale: run bin/rails rswag:specs:swaggerize and commit it" && exit 1)
+
+  worker:
+    name: Worker (Go)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: worker/go.mod
+          cache-dependency-path: worker/go.mod
+      - name: Format
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - name: Vet
+        run: go vet ./...
+      - name: Tests
+        run: go test -race ./...
+      - name: Cross-compile release targets
+        run: |
+          GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o /dev/null ./cmd/worker-agent
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o /dev/null ./cmd/worker-agent
+          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o /dev/null ./cmd/worker-agent
+
+  stack:
+    name: Compose stack on Garage
+    runs-on: ubuntu-24.04
+    needs: [api, worker]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build images
+        run: docker compose --profile dev build
+      - name: Start stack
+        run: |
+          scripts/setup.sh
+          docker compose --profile dev up -d postgres garage api jobs
+          scripts/garage-bootstrap.sh
+          scripts/smoke-test.sh
+      - name: Logs on failure
+        if: failure()
+        run: docker compose --profile dev logs --no-color
