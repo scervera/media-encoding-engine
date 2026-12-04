@@ -1,3 +1,6 @@
+# Move this file to .github/workflows/ci.yml to enable CI. It lives here because
+# the session that wrote it could not push workflow files (no GitHub "workflow" scope).
+
 name: CI
 
 on:
