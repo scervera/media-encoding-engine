@@ -92,10 +92,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build images
-        run: docker compose --profile dev build
-      - name: Start stack
         run: |
           scripts/setup.sh
+          docker compose --profile dev build
+      - name: Start stack
+        run: |
           docker compose --profile dev up -d postgres garage api jobs
           scripts/garage-bootstrap.sh
           scripts/smoke-test.sh
