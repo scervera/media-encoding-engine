@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -56,6 +57,91 @@ func (e *APIError) Retryable() bool {
 	return e.Status == http.StatusTooManyRequests || e.Status >= 500
 }
 
+// IsLeaseLost reports whether the engine says this worker no longer holds the
+// item's lease (it expired and the item moved on). The worker must stop work on
+// it and must not complete or fail it.
+func IsLeaseLost(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict
+}
+
+// IsFatal reports whether the engine rejected the worker itself (bad token, or a
+// protocol version it no longer accepts). Retrying cannot fix that.
+func IsFatal(err error) bool {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	return apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusForbidden ||
+		apiErr.Status == http.StatusUpgradeRequired
+}
+
+// MaxClaimWait is the longest the engine holds a claim request open.
+const MaxClaimWait = 25 * time.Second
+
+// WorkItem is a leased unit of work.
+type WorkItem struct {
+	ID                       int64           `json:"id"`
+	Stage                    string          `json:"stage"`
+	Rung                     string          `json:"rung"`
+	Attempt                  int             `json:"attempt"`
+	MaxAttempts              int             `json:"max_attempts"`
+	LeaseToken               string          `json:"lease_token"`
+	LeaseExpiresAt           time.Time       `json:"lease_expires_at"`
+	HeartbeatIntervalSeconds int             `json:"heartbeat_interval_seconds"`
+	Payload                  json.RawMessage `json:"payload"`
+}
+
+// HeartbeatInterval is how often to extend the lease.
+func (w *WorkItem) HeartbeatInterval() time.Duration {
+	if w.HeartbeatIntervalSeconds <= 0 {
+		return 30 * time.Second
+	}
+	return time.Duration(w.HeartbeatIntervalSeconds) * time.Second
+}
+
+// Claim asks for the best eligible item, waiting up to wait for one. It returns
+// nil and no error when there is nothing to do.
+func (c *Client) Claim(ctx context.Context, caps Capabilities, wait time.Duration) (*WorkItem, error) {
+	if wait > MaxClaimWait {
+		wait = MaxClaimWait
+	}
+	var out struct {
+		WorkItem *WorkItem `json:"work_item"`
+	}
+	body := map[string]any{"capabilities": caps, "wait_seconds": wait.Seconds()}
+	if _, err := c.post(ctx, "/internal/v1/work_items/claim", body, &out); err != nil {
+		return nil, err
+	}
+	return out.WorkItem, nil
+}
+
+// Heartbeat extends the item's lease and reports progress (0-100).
+func (c *Client) Heartbeat(ctx context.Context, item *WorkItem, progress float64) error {
+	_, err := c.post(ctx, fmt.Sprintf("/internal/v1/work_items/%d/heartbeat", item.ID),
+		map[string]any{"lease_token": item.LeaseToken, "progress": progress}, nil)
+	return err
+}
+
+// Complete reports the item's result. Completing an item twice is harmless.
+func (c *Client) Complete(ctx context.Context, item *WorkItem, result any) error {
+	_, err := c.post(ctx, fmt.Sprintf("/internal/v1/work_items/%d/complete", item.ID),
+		map[string]any{"lease_token": item.LeaseToken, "result": result}, nil)
+	return err
+}
+
+// Fail reports a failed attempt. The engine retries retryable failures with
+// backoff until the item's attempts run out.
+func (c *Client) Fail(ctx context.Context, item *WorkItem, code, message string, retryable bool) error {
+	if len(message) > 2000 {
+		message = message[:2000]
+	}
+	_, err := c.post(ctx, fmt.Sprintf("/internal/v1/work_items/%d/fail", item.ID), map[string]any{
+		"lease_token": item.LeaseToken, "error_code": code, "message": message, "retryable": retryable,
+	}, nil)
+	return err
+}
+
 // Client talks to the engine API with a worker token.
 type Client struct {
 	baseURL    string
@@ -80,18 +166,20 @@ func NewClient(baseURL, token, agentVersion string, httpClient *http.Client) *Cl
 // Ping sends an idle heartbeat with the worker's current capabilities.
 func (c *Client) Ping(ctx context.Context, caps Capabilities) (PingResponse, error) {
 	var out PingResponse
-	err := c.post(ctx, "/internal/v1/workers/ping", map[string]any{"capabilities": caps}, &out)
+	_, err := c.post(ctx, "/internal/v1/workers/ping", map[string]any{"capabilities": caps}, &out)
 	return out, err
 }
 
-func (c *Client) post(ctx context.Context, path string, body, out any) error {
+// post sends a JSON request and decodes a JSON answer into out. A 204 leaves out
+// untouched.
+func (c *Client) post(ctx context.Context, path string, body, out any) (int, error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
-		return fmt.Errorf("encode request: %w", err)
+		return 0, fmt.Errorf("encode request: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(payload))
 	if err != nil {
-		return fmt.Errorf("build request: %w", err)
+		return 0, fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Content-Type", "application/json")
@@ -101,12 +189,12 @@ func (c *Client) post(ctx context.Context, path string, body, out any) error {
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("POST %s: %w", path, err)
+		return 0, fmt.Errorf("POST %s: %w", path, err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return fmt.Errorf("read response: %w", err)
+		return resp.StatusCode, fmt.Errorf("read response: %w", err)
 	}
 
 	if resp.StatusCode >= 300 {
@@ -117,13 +205,13 @@ func (c *Client) post(ctx context.Context, path string, body, out any) error {
 		if json.Unmarshal(data, &envelope) == nil && envelope.Error != nil {
 			apiErr.Code, apiErr.Message = envelope.Error.Code, envelope.Error.Message
 		}
-		return apiErr
+		return resp.StatusCode, apiErr
 	}
-	if out == nil {
-		return nil
+	if out == nil || resp.StatusCode == http.StatusNoContent || len(data) == 0 {
+		return resp.StatusCode, nil
 	}
 	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("decode response: %w", err)
+		return resp.StatusCode, fmt.Errorf("decode response: %w", err)
 	}
-	return nil
+	return resp.StatusCode, nil
 }

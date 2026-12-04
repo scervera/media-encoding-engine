@@ -41,7 +41,8 @@ RSpec.describe "Worker protocol: work items", type: :request do
           item = JSON.parse(response.body)["work_item"]
           expect(item).to include("stage" => "fetch", "attempt" => 1)
           expect(item["payload"]).to include("source_url" => video.source_url, "run_id" => run.public_id,
-                                             "video_id" => video.public_id, "timeout_seconds" => 1800)
+                                             "video_id" => video.public_id, "timeout_seconds" => 1800,
+                                             "max_source_bytes" => 20 * 1024**3)
           expect(WorkItem.find(item["id"]).payload).not_to have_key("source_url")
         end
       end

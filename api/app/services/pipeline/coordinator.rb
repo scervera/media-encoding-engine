@@ -36,7 +36,11 @@ module Pipeline
             features: features
           )
           video.update!(current_run: run)
-          create_item!(run, "fetch", payload: { "timeout_seconds" => 30.minutes.to_i })
+          # The worker enforces the size cap while streaming, before the probe.
+          create_item!(run, "fetch", payload: {
+            "timeout_seconds" => 30.minutes.to_i,
+            "max_source_bytes" => video.tenant.effective_config["max_source_bytes"].to_i
+          })
           run
         end
       end
