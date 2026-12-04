@@ -1,0 +1,290 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Media Encoding Engine API",
+    "version": "v1",
+    "description": "Native API (/v1), worker protocol (/internal/v1) and health endpoints. POST requests accept an Idempotency-Key header, honored for 24 hours."
+  },
+  "servers": [
+    {
+      "url": "https://{host}",
+      "variables": {
+        "host": {
+          "default": "engine.example.com"
+        }
+      }
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "api_key": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "API key (scopes: native, compat)"
+      },
+      "worker_token": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Worker token; reaches /internal/v1 only"
+      }
+    },
+    "schemas": {
+      "error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "nullable": true
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/healthz": {
+      "get": {
+        "summary": "Liveness",
+        "tags": [
+          "Health"
+        ],
+        "responses": {
+          "200": {
+            "description": "alive",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "summary": "Readiness (database, and storage when READYZ_CHECK_STORAGE=true)",
+        "tags": [
+          "Health"
+        ],
+        "responses": {
+          "200": {
+            "description": "ready",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "not ready"
+          }
+        }
+      }
+    },
+    "/internal/v1/workers/ping": {
+      "post": {
+        "summary": "Idle heartbeat with current capabilities",
+        "tags": [
+          "Worker protocol"
+        ],
+        "security": [
+          {
+            "worker_token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Engine-Protocol-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "acknowledged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "worker",
+                    "server_time"
+                  ],
+                  "properties": {
+                    "worker": {
+                      "type": "string"
+                    },
+                    "server_time": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "not a worker token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "unsupported protocol version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "capabilities": {
+                    "type": "object",
+                    "example": {
+                      "videotoolbox": true,
+                      "metal_whisper": true,
+                      "cores": 16,
+                      "free_disk_bytes": 500000000000
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tenant": {
+      "get": {
+        "summary": "The tenant this API key belongs to",
+        "tags": [
+          "Tenant"
+        ],
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "tenant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "name",
+                    "defaults",
+                    "key"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "example": "ten_0a1b2c3d4e5f6g7h"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "defaults": {
+                      "type": "object",
+                      "properties": {
+                        "max_height": {
+                          "type": "integer"
+                        },
+                        "first_rung": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "key": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string"
+                        },
+                        "scopes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing or invalid key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "key lacks the native scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

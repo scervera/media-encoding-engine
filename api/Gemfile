@@ -1,0 +1,29 @@
+source "https://rubygems.org"
+
+ruby file: ".ruby-version"
+
+gem "rails", "~> 8.1.4", ">= 8.1.4.1"
+gem "pg", "~> 1.5"
+gem "puma", ">= 6.0"
+gem "bootsnap", require: false
+gem "tzinfo-data", platforms: %i[ windows jruby ]
+
+# Background control jobs (webhooks, finalize, sweepers)
+gem "solid_queue", "~> 1.2"
+
+# Storage: R2 through its S3 API (Garage locally and in CI)
+gem "aws-sdk-s3", "~> 1.170"
+
+# Rate limits and structured logs
+gem "rack-attack", "~> 6.7"
+gem "lograge", "~> 0.14"
+
+group :development, :test do
+  gem "debug", platforms: %i[ mri windows ], require: "debug/prelude"
+  gem "bundler-audit", require: false
+  gem "brakeman", require: false
+  gem "rubocop-rails-omakase", require: false
+  gem "rspec-rails", "~> 8.0"
+  gem "rswag-specs", "~> 2.16"
+  gem "factory_bot_rails", "~> 6.4"
+end

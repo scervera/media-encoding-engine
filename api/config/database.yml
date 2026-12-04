@@ -1,0 +1,21 @@
+# One Postgres database holds the engine's records and the Solid Queue tables.
+# DATABASE_URL, when set, overrides these settings (Docker Compose, Kamal).
+default: &default
+  adapter: postgresql
+  encoding: unicode
+  max_connections: <%= ENV.fetch("RAILS_MAX_THREADS") { 5 } %>
+  host: <%= ENV.fetch("DB_HOST") { "localhost" } %>
+  username: <%= ENV.fetch("DB_USER") { "engine" } %>
+  password: <%= ENV.fetch("DB_PASSWORD") { "engine" } %>
+
+development:
+  <<: *default
+  database: engine_development
+
+test:
+  <<: *default
+  database: engine_test
+
+production:
+  <<: *default
+  database: engine_production
