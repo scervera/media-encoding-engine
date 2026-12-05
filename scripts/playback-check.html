@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Playback check</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 16px; max-width: 900px }
+  video { width: 100%; background: #000 }
+  li.pass::marker { content: "✓ " } li.fail::marker { content: "✗ " } li.fail { color: #b00 }
+</style>
+<h1>Playback check</h1>
+<video id="video" poster="poster.jpg" controls muted playsinline></video>
+<p><button id="start">Run the checks</button> <span id="engine"></span></p>
+<ol id="results"></ol>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.7.4/dist/hls.min.js"></script>
+<script>
+const video = document.getElementById("video")
+// ?native uses the browser's own HLS player (Safari). Before iOS 17.1, iPhones always do.
+const native = !window.Hls || !Hls.isSupported() || location.search.includes("native")
+document.getElementById("engine").textContent = native ? "native HLS" : "hls.js " + Hls.version
+let hls
+
+function report(name, ok, detail = "") {
+  const li = document.createElement("li")
+  li.className = ok ? "pass" : "fail"
+  li.textContent = `${name} ${detail}`
+  document.getElementById("results").append(li)
+  fetch("/result?" + encodeURIComponent(`${ok ? "PASS" : "FAIL"} [${native ? "native" : "hls.js"}] ${name} ${detail}`))
+}
+const until = (test, seconds = 20) => new Promise((resolve, reject) => {
+  const started = Date.now()
+  const timer = setInterval(() => {
+    if (test()) { clearInterval(timer); resolve() }
+    else if (Date.now() - started > seconds * 1000) { clearInterval(timer); reject(new Error("timed out")) }
+  }, 100)
+})
+async function load(url) {
+  if (hls) hls.destroy()
+  if (native) video.src = url
+  else {
+    hls = new Hls()
+    hls.on(Hls.Events.ERROR, (_, e) => { if (e.fatal) report("hls.js error", false, e.details) })
+    hls.loadSource(url)
+    hls.attachMedia(video)
+  }
+  await until(() => video.readyState >= 1)
+  await video.play()
+}
+const plays = async (seconds) => { const from = video.currentTime; await until(() => video.currentTime > from + seconds) }
+async function check(name, run) {
+  try { report(name, true, await run() || "") } catch (error) { report(name, false, error.message) }
+}
+
+document.getElementById("start").onclick = async () => {
+  document.getElementById("results").textContent = ""
+  await check("first rung plays on its own", async () => { await load("hls/first.m3u8"); await plays(2); return `${video.videoHeight}p` })
+  await check("full ladder plays", async () => { await load("hls/master.m3u8"); await plays(2); return `${Math.round(video.duration)} s` })
+  await check("seeking", async () => {
+    for (const part of [0.6, 0.2, 0.9]) {
+      video.currentTime = video.duration * part
+      await until(() => !video.seeking && video.readyState >= 3)
+      await plays(0.5)
+    }
+  })
+  if (!native && hls.levels.length > 1) await check("switching quality", async () => {
+    const seen = []
+    video.currentTime = 1
+    for (let level = 0; level < hls.levels.length; level++) {
+      hls.currentLevel = level
+      await until(() => video.videoHeight === hls.levels[level].height)
+      await plays(1)
+      seen.push(`${video.videoHeight}p`)
+    }
+    return seen.join(", ")
+  })
+  report("done", true)
+}
+if (location.search.includes("auto")) document.getElementById("start").click()
+</script>
+</html>

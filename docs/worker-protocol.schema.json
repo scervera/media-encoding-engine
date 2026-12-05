@@ -38,14 +38,14 @@
       "required": ["id", "stage", "attempt", "lease_token", "lease_expires_at", "heartbeat_interval_seconds", "payload"],
       "properties": {
         "id": { "type": "integer" },
-        "stage": { "enum": ["fetch", "encode"], "description": "Stages a v1 worker runs. Later milestones add assets, audio, transcribe, frame." },
+        "stage": { "enum": ["fetch", "encode", "assets"], "description": "Stages a v1 worker runs. Later milestones add audio, transcribe, frame." },
         "rung": { "type": ["string", "null"] },
         "attempt": { "type": "integer", "minimum": 1 },
         "max_attempts": { "type": "integer" },
         "lease_token": { "type": "string" },
         "lease_expires_at": { "type": "string", "format": "date-time" },
         "heartbeat_interval_seconds": { "type": "integer" },
-        "payload": { "oneOf": [{ "$ref": "#/$defs/FetchPayload" }, { "$ref": "#/$defs/EncodePayload" }] }
+        "payload": { "oneOf": [{ "$ref": "#/$defs/FetchPayload" }, { "$ref": "#/$defs/EncodePayload" }, { "$ref": "#/$defs/AssetsPayload" }] }
       }
     },
     "CommonPayload": {
@@ -56,13 +56,14 @@
         "video_id": { "type": "string", "pattern": "^vid_" },
         "tenant_id": { "type": "string", "pattern": "^ten_" },
         "timeout_seconds": { "type": "integer", "description": "The worker abandons the stage after this and fails it with stage_timeout." },
-        "source_url": { "type": "string", "description": "Presigned GET URL. Present on fetch and encode. Secret: never log it." }
+        "source_url": { "type": "string", "description": "Presigned GET URL. Present on fetch, encode and assets. Secret: never log it." }
       }
     },
     "FetchPayload": {
       "allOf": [{ "$ref": "#/$defs/CommonPayload" }],
       "properties": {
-        "max_source_bytes": { "type": "integer", "description": "Enforced while streaming; larger sources fail with source_too_large." }
+        "max_source_bytes": { "type": "integer", "description": "Enforced while streaming; larger sources fail with source_too_large." },
+        "find_segment_cuts": { "type": "boolean", "description": "Report segment_cuts for H.264 sources (tenant flag remux_fast_path)." }
       }
     },
     "EncodePayload": {
@@ -71,7 +72,8 @@
       "properties": {
         "rung": {
           "type": "object",
-          "required": ["name", "width", "height", "crf", "maxrate_k", "bufsize_k", "audio_k"],
+          "description": "An audio-only rung has only name, audio_k and first.",
+          "required": ["name", "audio_k"],
           "properties": {
             "name": { "type": "string", "examples": ["360p"] },
             "width": { "type": "integer", "description": "Upright display width after rotation, even." },
@@ -82,10 +84,12 @@
             "vt_target_k": { "type": "integer" },
             "vt_max_k": { "type": "integer" },
             "audio_k": { "type": "integer" },
-            "first": { "type": "boolean" }
+            "first": { "type": "boolean" },
+            "remux": { "type": "boolean", "description": "Copy the source's video instead of encoding it. A retry encodes." }
           }
         },
         "segment_seconds": { "type": "integer", "const": 6 },
+        "segment_cuts": { "type": "array", "items": { "type": "number" }, "description": "Present when a rung of this run is copied: keyframe times every encoded rung must use. Empty means one segment." },
         "frame_rate": { "enum": [24, 25, 30] },
         "filters": {
           "type": "object",
@@ -109,6 +113,17 @@
         }
       }
     },
+    "AssetsPayload": {
+      "allOf": [{ "$ref": "#/$defs/CommonPayload" }],
+      "required": ["width", "height", "filters", "output_prefix", "source"],
+      "properties": {
+        "width": { "type": "integer", "description": "Upright display size of the source." },
+        "height": { "type": "integer" },
+        "filters": { "type": "object", "description": "As in EncodePayload." },
+        "output_prefix": { "type": "string", "description": "The run's bucket prefix. The worker adds poster.jpg, thumbs/sprite.jpg and thumbs/sprite.vtt." },
+        "source": { "type": "object" }
+      }
+    },
     "HeartbeatRequest": {
       "type": "object",
       "required": ["lease_token"],
@@ -119,7 +134,7 @@
       "required": ["lease_token", "result"],
       "properties": {
         "lease_token": { "type": "string" },
-        "result": { "oneOf": [{ "$ref": "#/$defs/FetchResult" }, { "$ref": "#/$defs/EncodeResult" }] }
+        "result": { "oneOf": [{ "$ref": "#/$defs/FetchResult" }, { "$ref": "#/$defs/EncodeResult" }, { "$ref": "#/$defs/AssetsResult" }] }
       }
     },
     "FetchResult": {
@@ -129,6 +144,7 @@
         "bytes": { "type": "integer" },
         "sha256": { "type": "string" },
         "probe": { "type": "object", "description": "ffprobe -print_format json -show_format -show_streams output." },
+        "segment_cuts": { "type": ["array", "null"], "items": { "type": "number" }, "description": "Where a copied video would be cut. Null when it cannot be copied." },
         "metrics": { "type": "object", "properties": { "fetch_seconds": { "type": "number" }, "probe_seconds": { "type": "number" }, "cached": { "type": "boolean" } } }
       }
     },
@@ -139,13 +155,13 @@
         "rendition": {
           "type": "object",
           "description": "Read from the encoded output. Also uploaded as rendition.json beside the rung playlist.",
-          "required": ["width", "height", "codecs", "peak_bandwidth", "average_bandwidth", "playlist_path"],
+          "required": ["codecs", "peak_bandwidth", "average_bandwidth", "playlist_path"],
           "properties": {
             "width": { "type": "integer" },
             "height": { "type": "integer" },
-            "codec": { "const": "h264" },
+            "codec": { "enum": ["h264", "aac"] },
             "codecs": { "type": "string", "examples": ["avc1.64001e,mp4a.40.2"] },
-            "peak_bandwidth": { "type": "integer", "description": "Peak segment bitrate, bits/s (master BANDWIDTH)." },
+            "peak_bandwidth": { "type": "integer", "description": "RFC 8216 peak segment bit rate, bits/s (master BANDWIDTH)." },
             "average_bandwidth": { "type": "integer", "description": "Bits/s (master AVERAGE-BANDWIDTH)." },
             "frame_rate": { "type": "number" },
             "bytes": { "type": "integer" },
@@ -154,6 +170,26 @@
           }
         },
         "metrics": { "type": "object", "description": "encode_seconds, speed_ratio, encoder, source_cached, loudnorm; skipped: true when an earlier attempt had already published the rung." }
+      }
+    },
+    "AssetsResult": {
+      "type": "object",
+      "required": ["assets"],
+      "properties": {
+        "assets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["kind", "path", "bytes"],
+            "properties": {
+              "kind": { "enum": ["poster", "sprite", "sprite_vtt"] },
+              "path": { "type": "string", "description": "Below the run prefix." },
+              "bytes": { "type": "integer" },
+              "metadata": { "type": "object" }
+            }
+          }
+        },
+        "metrics": { "type": "object" }
       }
     },
     "FailRequest": {

@@ -31,16 +31,7 @@ class PublishRunJob < ApplicationJob
       elsif video.status == "playable" && ready
         video.transition_to!(:ready)
       end
-      finalize!(run) if ready && run.status != "succeeded"
+      FinalizeRunJob.perform_later(run.id) if ready
     end
-  end
-
-  private
-
-  def finalize!(run)
-    run.update!(status: "succeeded", finished_at: Time.current)
-    UsageEvent.create!(tenant: run.tenant, video: run.video, kind: "encoded_media_seconds",
-                       quantity: run.video.duration_seconds.to_f * run.renditions.count, occurred_at: Time.current,
-                       metadata: { run_id: run.public_id, rungs: run.renditions.pluck(:name) })
   end
 end

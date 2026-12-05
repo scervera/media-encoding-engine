@@ -18,7 +18,6 @@ x-api-env: &api-env
   # Worker claims long-poll for up to 25 s and hold a Puma thread meanwhile; the
   # same value sizes the database pool.
   RAILS_MAX_THREADS: ${RAILS_MAX_THREADS:-16}
-  PIPELINE_MAX_RUNGS: ${PIPELINE_MAX_RUNGS:-1}
   # Dev and CI only: lets source URLs point at Garage (http, private address).
   ALLOW_INSECURE_SOURCE_URLS: ${ALLOW_INSECURE_SOURCE_URLS:-false}
   DATABASE_URL: postgres://engine:${POSTGRES_PASSWORD:?run scripts/setup.sh}@postgres:5432/engine_production

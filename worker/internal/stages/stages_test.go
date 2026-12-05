@@ -383,10 +383,146 @@ func TestUntaggedHDKeepsItsColours(t *testing.T) {
 	}
 }
 
+func TestAudioOnlyRung(t *testing.T) {
+	requireFFmpeg(t)
+	srv := fixtureServer(t)
+	store := newMemStore()
+	r := newRunner(t, store)
+	url := srv.URL + "/audio_only.m4a"
+	f := runFetch(t, r, url)
+	rendition, metrics := runEncode(t, r, encodeItem(url, f.SHA256, media.Rung{Name: "audio", AudioK: 128}, media.Filters{}, true))
+	if rendition.Codecs != "mp4a.40.2" || rendition.Codec != "aac" || rendition.Width != 0 || rendition.SegmentCount != 2 || metrics["encoder"] != "aac" {
+		t.Errorf("unexpected audio rendition: %+v %v", rendition, metrics)
+	}
+}
+
+// A source that already fits a rung is copied, and encoded rungs follow its
+// keyframes. 29.97 fps is the hard case: its keyframes drift off the 6 s grid.
+func TestCopiedAndEncodedRungsAlign(t *testing.T) {
+	requireFFmpeg(t)
+	dir := t.TempDir()
+	if out, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30000/1001:duration=40",
+		"-f", "lavfi", "-i", "sine=duration=40:sample_rate=48000", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+		"-profile:v", "high", "-bf", "2", "-g", "60", "-c:a", "aac", filepath.Join(dir, "src.mp4")).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	url := srv.URL + "/src.mp4"
+
+	r := newRunner(t, newMemStore())
+	result, err := r.Run(context.Background(), workItem(t, 1, "fetch", map[string]any{
+		"run_id": "run_test", "source_url": url, "find_segment_cuts": true,
+	}), func(float64) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fetched := result.(map[string]any)
+	cuts := fetched["segment_cuts"].([]float64)
+	if len(cuts) != 6 {
+		t.Fatalf("expected 6 cuts in 40 s, got %v", cuts)
+	}
+
+	starts := func(rung media.Rung, encoder string) []float64 {
+		store := newMemStore()
+		r.Store = store
+		payload := encodeItem(url, fetched["sha256"].(string), rung, media.Filters{}, true)
+		payload["segment_cuts"] = cuts
+		if _, metrics := runEncode(t, r, payload); metrics["encoder"] != encoder {
+			t.Errorf("encoder %v, want %s", metrics["encoder"], encoder)
+		}
+		out := t.TempDir()
+		for key, data := range store.objects {
+			_ = os.WriteFile(filepath.Join(out, filepath.Base(key)), data, 0o600)
+		}
+		playlist, _ := media.ParsePlaylist(string(store.objects[prefix+rung.Name+"/index.m3u8"]))
+		at := []float64{0}
+		for _, s := range playlist.Segments {
+			at = append(at, at[len(at)-1]+s.Duration)
+		}
+		probe, err := r.Tools.Probe(context.Background(), filepath.Join(out, "index.m3u8"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return append(at, media.Summarize(probe).Start)
+	}
+	copied := rung("720p", 1280, 720)
+	copied.Remux = true
+	a, b := starts(copied, "copy"), starts(rung("360p", 640, 360), "libx264")
+	if len(a) != len(b) {
+		t.Fatalf("segment counts differ: %v and %v", a, b)
+	}
+	for i := range a {
+		if d := a[i] - b[i]; d > 0.05 || d < -0.05 { // more than about one frame
+			t.Errorf("boundary %d: %.3f copied, %.3f encoded", i, a[i], b[i])
+		}
+	}
+}
+
+func TestAssets(t *testing.T) {
+	requireFFmpeg(t)
+	fixtures := fixtureServer(t)
+	dir := t.TempDir()
+	if out, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:size=1280x720:rate=30:duration=3,format=gbrp",
+		"-vf", "scale=out_color_matrix=bt709,format=yuv420p", filepath.Join(dir, "red.mp4")).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	red := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer red.Close()
+	for _, tc := range []struct {
+		url            string
+		width, height  int
+		filters        media.Filters
+		poster, sprite string
+		tiles          int
+	}{
+		{fixtures.URL + "/h264_1080p.mp4", 1920, 1080, media.Filters{}, "1280,720", "640,90", 4},
+		{fixtures.URL + "/rotated_90.mp4", 720, 1280, media.Filters{Rotation: 90}, "406,720", "150,90", 3},
+		{fixtures.URL + "/hdr_pq_1080p.mp4", 1920, 1080, media.Filters{TonemapHDR: true}, "1280,720", "320,90", 2},
+		{fixtures.URL + "/interlaced_1080i.mp4", 1920, 1080, media.Filters{Deinterlace: true}, "1280,720", "320,90", 2},
+		{fixtures.URL + "/silence_60s.mp4", 640, 360, media.Filters{}, "640,360", "1600,270", 30},
+		{red.URL + "/red.mp4", 1280, 720, media.Filters{}, "1280,720", "320,90", 2},
+	} {
+		t.Run(filepath.Base(tc.url), func(t *testing.T) {
+			store := newMemStore()
+			r := newRunner(t, store)
+			f := runFetch(t, r, tc.url)
+			result, err := r.Run(context.Background(), workItem(t, 5, "assets", map[string]any{
+				"run_id": "run_test", "source_url": tc.url, "width": tc.width, "height": tc.height, "filters": tc.filters,
+				"output_prefix": "p/", "source": map[string]any{"sha256": f.SHA256},
+			}), func(float64) {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if assets := result.(map[string]any)["assets"].([]Asset); len(assets) != 3 || assets[1].Metadata["tiles"] != tc.tiles {
+				t.Errorf("unexpected assets: %+v", assets)
+			}
+			out := t.TempDir()
+			for key, want := range map[string]string{"p/poster.jpg": tc.poster, "p/thumbs/sprite.jpg": tc.sprite} {
+				file := filepath.Join(out, filepath.Base(key))
+				_ = os.WriteFile(file, store.objects[key], 0o600)
+				size, _ := exec.Command("ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", file).Output()
+				if strings.TrimSpace(string(size)) != want {
+					t.Errorf("%s is %s, want %s", key, size, want)
+				}
+			}
+			if cues := strings.Count(string(store.objects["p/thumbs/sprite.vtt"]), "-->"); cues != tc.tiles {
+				t.Errorf("%d cues for %d tiles", cues, tc.tiles)
+			}
+			if strings.HasSuffix(tc.url, "red.mp4") {
+				rgb, _ := exec.Command("ffmpeg", "-v", "error", "-i", filepath.Join(out, "poster.jpg"), "-f", "rawvideo", "-pix_fmt", "rgb24", "-").Output()
+				if len(rgb) < 3 || rgb[0] < 245 || rgb[1] > 10 || rgb[2] > 10 {
+					t.Errorf("a red frame became %v", rgb[:3])
+				}
+			}
+		})
+	}
+}
+
 func TestRetriesFallBackToSoftware(t *testing.T) {
 	r := &Runner{VideoToolbox: true}
 	for attempt, want := range map[int]media.Encoder{1: media.VideoToolbox, 2: media.X264} {
-		if got := r.encoder(&protocol.WorkItem{Attempt: attempt}); got != want {
+		if got := r.encoder(&protocol.WorkItem{Attempt: attempt}, rung("360p", 640, 360)); got != want {
 			t.Errorf("attempt %d uses %s, want %s", attempt, got, want)
 		}
 	}

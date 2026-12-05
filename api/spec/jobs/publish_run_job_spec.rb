@@ -6,12 +6,17 @@ RSpec.describe PublishRunJob do
   let(:run) { video.current_run }
   let!(:storage) { stub_storage }
 
-  def complete_fetch_and_encode(max_rungs: "1")
-    ENV["PIPELINE_MAX_RUNGS"] = max_rungs
+  # max_height 360 leaves one rung; 480 leaves two.
+  def complete_fetch(max_height: 360)
+    run.update!(features: run.features.merge("ladder" => { "max_height" => max_height, "first_rung" => 360 }))
     fetch = claim!(worker)
     Pipeline::Coordinator.complete!(fetch, fetch.lease_token, fetch_result)
-  ensure
-    ENV.delete("PIPELINE_MAX_RUNGS")
+  end
+
+  def complete_assets
+    item = run.work_items.find_by!(stage: "assets")
+    item.update!(status: "leased", lease_token: "t-assets", lease_expires_at: 1.minute.from_now, lease_owner: worker)
+    Pipeline::Coordinator.complete!(item, "t-assets", "assets" => [ { "kind" => "poster", "path" => "poster.jpg", "bytes" => 9 } ])
   end
 
   def complete_encode(rung)
@@ -21,37 +26,44 @@ RSpec.describe PublishRunJob do
   end
 
   it "publishes the master playlist and marks a single-rung video ready" do
-    complete_fetch_and_encode
+    complete_fetch
     expect { complete_encode("360p") }.to have_enqueued_job(described_class).with(run.id)
     perform_enqueued_jobs
 
     expect(storage).to have_received(:put).with("#{run.output_prefix}hls/master.m3u8", /360p\/index.m3u8/, ready: true)
     expect(video.reload).to have_attributes(status: "ready")
     expect(video.playable_at).to be_present
-    expect(run.reload).to have_attributes(status: "succeeded")
-    expect(run.first_playable_at).to be_present
+    expect(run.reload.first_playable_at).to be_present
+    expect(run.status).to eq("running") # thumbnails are still to come; they do not hold up "ready"
+
+    complete_assets
+    perform_enqueued_jobs
+    expect(run.reload.status).to eq("succeeded")
+    expect(run.artifacts.pluck(:kind, :path, :content_type)).to eq([ %w[poster poster.jpg image/jpeg] ])
     expect(UsageEvent.where(video: video, kind: "encoded_media_seconds").count).to eq(1)
     expect(VideoPresenter.new(video).as_json[:renditions].map { |r| r[:name] }).to eq(%w[360p])
   end
 
   it "is playable after the first rung and ready after the last (progressive master)" do
-    complete_fetch_and_encode(max_rungs: "2")
+    complete_fetch(max_height: 480)
     complete_encode("360p")
     perform_enqueued_jobs
     expect(storage).to have_received(:put).with(anything, anything, ready: false)
     expect(video.reload.status).to eq("playable")
 
-    complete_encode("720p")
+    complete_encode("480p")
     perform_enqueued_jobs
-    expect(storage).to have_received(:put).with(anything, /720p.*360p/m, ready: true)
+    expect(storage).to have_received(:put).with(anything, /480p.*360p/m, ready: true)
     expect(video.reload.status).to eq("ready")
   end
 
   it "is safe to run twice" do
-    complete_fetch_and_encode
+    complete_fetch
     complete_encode("360p")
+    complete_assets
     perform_enqueued_jobs
-    described_class.perform_now(run.id)
+    2.times { described_class.perform_now(run.id) }
+    perform_enqueued_jobs
     expect(video.reload.status).to eq("ready")
     expect(UsageEvent.where(video: video).count).to eq(1)
   end

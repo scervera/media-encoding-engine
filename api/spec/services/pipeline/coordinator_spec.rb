@@ -33,27 +33,35 @@ RSpec.describe Pipeline::Coordinator do
   end
 
   describe "completing fetch" do
-    it "records media info, builds the plan, and creates the first rung's encode item" do
+    it "records media info, builds the plan, and creates the encode and assets items" do
       item = claim!(worker)
       described_class.complete!(item, item.lease_token, fetch_result)
 
       video.reload
       expect(video).to have_attributes(width: 1920, height: 1080, has_audio: true, kind: "video")
-      expect(run.reload.plan["rungs"].map { |r| r["name"] }).to eq(%w[360p]) # first rung only until M3
-      encode = run.work_items.find_by(stage: "encode")
+      expect(run.reload.plan["rungs"].map { |r| r["name"] }).to eq(%w[360p 720p 480p])
+      expect(run.work_items.order(:priority, :id).pluck(:stage, :rung))
+        .to eq([ [ "fetch", "" ], %w[encode 360p], %w[encode 720p], %w[encode 480p], [ "assets", "" ] ])
+      encode = run.work_items.find_by(stage: "encode", rung: "360p")
       expect(encode).to have_attributes(rung: "360p", status: "available", priority: described_class::FIRST_RUNG_PRIORITY)
       expect(encode.payload).to include("output_prefix" => "#{run.output_prefix}hls/360p/", "segment_seconds" => 6, "frame_rate" => 30)
       expect(encode.payload["source"]).to eq("bytes" => 1_660_022, "sha256" => "a" * 64)
       expect(run.stage_runs.pluck(:stage, :status)).to include(%w[fetch succeeded], %w[probe succeeded])
     end
 
-    it "encodes more rungs when PIPELINE_MAX_RUNGS allows" do
-      ENV["PIPELINE_MAX_RUNGS"] = "4"
+    it "puts a rung that can be copied first" do
+      expect(run.work_items.first.payload["find_segment_cuts"]).to be(false) # off unless the tenant opts in
       item = claim!(worker)
-      described_class.complete!(item, item.lease_token, fetch_result)
-      expect(run.work_items.where(stage: "encode").order(:priority, :id).pluck(:rung)).to eq(%w[360p 720p 480p])
-    ensure
-      ENV.delete("PIPELINE_MAX_RUNGS")
+      described_class.complete!(item, item.lease_token, fetch_result("h264_720p_2997").merge("segment_cuts" => [ 6.0 ]))
+      expect(run.work_items.where(stage: "encode").order(:priority, :id).pluck(:rung)).to eq(%w[720p 360p 480p])
+      expect(run.work_items.where(stage: "encode").map { |i| i.payload["segment_cuts"] }.uniq).to eq([ [ 6.0 ] ])
+    end
+
+    it "gives an audio-only source one audio rung and no thumbnails" do
+      item = claim!(worker)
+      described_class.complete!(item, item.lease_token, fetch_result("audio_only"))
+      expect(run.work_items.where.not(stage: "fetch").pluck(:stage, :rung)).to eq([ %w[encode audio] ])
+      expect(video.reload).to have_attributes(kind: "audio", status: "processing")
     end
 
     it "fails the run with invalid_media for an unplayable probe" do
@@ -73,7 +81,7 @@ RSpec.describe Pipeline::Coordinator do
       item = claim!(worker)
       described_class.complete!(item, item.lease_token, fetch_result)
       expect(described_class.complete!(item.reload, item.lease_token, fetch_result)).to eq(:already_completed)
-      expect(run.work_items.where(stage: "encode").count).to eq(1)
+      expect(run.work_items.where(stage: "encode").count).to eq(3)
       expect { described_class.complete!(item, "someone-else", fetch_result) }.to raise_error(described_class::LeaseLost)
     end
   end
@@ -157,6 +165,17 @@ RSpec.describe Pipeline::Coordinator do
       described_class.fail!(item, item.lease_token, error_code: "source_expired", message: "403", retryable: false)
       expect(video.reload).to have_attributes(status: "failed", error_code: "source_expired")
     end
+  end
+
+  it "does not fail the video when thumbnails fail" do
+    item = claim!(worker)
+    described_class.complete!(item, item.lease_token, fetch_result)
+    assets = run.work_items.find_by!(stage: "assets")
+    assets.update!(status: "leased", lease_token: "t", lease_expires_at: 1.minute.from_now, attempts: 1)
+    described_class.fail!(assets, "t", error_code: "encode_failed", retryable: false)
+    expect(assets.reload.status).to eq("failed")
+    expect(video.reload.status).to eq("processing")
+    expect(run.reload.status).to eq("running")
   end
 
   describe ".resume!" do

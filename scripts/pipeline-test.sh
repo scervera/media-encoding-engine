@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# M1 end-to-end pipeline test on a running Compose stack (dev profile, Garage
+# End-to-end pipeline test on a running Compose stack (dev profile, Garage
 # bootstrapped, ALLOW_INSECURE_SOURCE_URLS=true so sources can come from Garage):
 #
 #   1. upload a fixture to a stand-in for IGLESIUM's bucket and presign it
 #   2. POST /v1/videos with the presigned URL
-#   3. the Linux worker fetches, probes and encodes one rung; the control plane
-#      publishes the master playlist
-#   4. check the status timeline, playlists, headers, and that ffprobe reads the
-#      output
-#   5. a corrupt source fails with invalid_media
+#   3. the Linux worker fetches, probes and encodes the ladder and thumbnails; the
+#      control plane publishes the master playlist after each rung
+#   4. check the status timeline, playlists, headers, segment alignment, and that
+#      ffprobe reads the output
+#   5. an audio-only source, and a source copied into its rung (remux_fast_path)
+#   6. a corrupt source fails with invalid_media
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -54,23 +55,28 @@ video_id=$(echo "$created" | json "d['id']")
 echo "$created" | grep -q "X-Amz-Signature" && fail "the response leaked the presigned source URL"
 echo "ok: created $video_id"
 
+# Waits until a video's run is over and leaves its JSON in $video.
+wait_for() {
+  local started status
+  started=$(date +%s)
+  while [ $(( $(date +%s) - started )) -lt "$TIMEOUT" ]; do
+    video=$(curl -fsS "${auth[@]}" "$API/v1/videos/$1")
+    status=$(echo "$video" | json "d['run']['status']")
+    case "$status" in succeeded|failed) break ;; esac
+    sleep 2
+  done
+  [ "$status" = succeeded ] || fail "run is $status after $(( $(date +%s) - started ))s: $video"
+}
+
 # 3. Wait for it.
-started=$(date +%s)
-status=processing
-while [ $(( $(date +%s) - started )) -lt "$TIMEOUT" ]; do
-  video=$(curl -fsS "${auth[@]}" "$API/v1/videos/$video_id")
-  status=$(echo "$video" | json "d['status']")
-  case "$status" in ready|failed) break ;; esac
-  sleep 2
-done
-elapsed=$(( $(date +%s) - started ))
-[ "$status" = "ready" ] || fail "video is $status after ${elapsed}s: $video"
-echo "ok: ready in ${elapsed}s"
+wait_for "$video_id"
+[ "$(echo "$video" | json "d['status']")" = ready ] || fail "video is not ready: $video"
+echo "ok: ready"
 
 # 4. Check the record.
-echo "$video" | json "d['playable_at'] is not None and d['ready_at'] is not None" | grep -q True || fail "missing timestamps"
+echo "$video" | json "d['playable_at'] < d['ready_at']" | grep -q True || fail "the video was not playable before it was ready: $video"
 stages=$(echo "$video" | json "' '.join(sorted(s['stage'] + ':' + s['status'] for s in d['run']['stages']))")
-for stage in fetch probe encode publish; do
+for stage in fetch probe encode publish assets finalize; do
   echo "$stages" | grep -q "$stage:succeeded" || fail "stage $stage did not succeed: $stages"
 done
 rendition=$(echo "$video" | json "d['renditions'][0]")
@@ -100,6 +106,9 @@ check_headers() {
   grep -qxF "$1|$2|$3" "$out/objects" || fail "$1 headers: $(grep "^$1|" "$out/objects")"
 }
 check_headers hls/master.m3u8 application/vnd.apple.mpegurl "public, max-age=300"
+check_headers poster.jpg image/jpeg "public, max-age=31536000, immutable"
+check_headers thumbs/sprite.jpg image/jpeg "public, max-age=31536000, immutable"
+check_headers thumbs/sprite.vtt text/vtt "public, max-age=31536000, immutable"
 check_headers hls/360p/index.m3u8 application/vnd.apple.mpegurl "public, max-age=300"
 check_headers hls/360p/init.mp4 video/mp4 "public, max-age=31536000, immutable"
 check_headers hls/360p/seg_00001.m4s video/mp4 "public, max-age=31536000, immutable"
@@ -110,6 +119,10 @@ docker compose exec -T api rm -rf "$remote"
 grep -q '#EXT-X-INDEPENDENT-SEGMENTS' "$out/hls/master.m3u8" || fail "master lacks INDEPENDENT-SEGMENTS"
 grep -q 'CODECS="avc1.64[0-9a-f]*,mp4a.40.2"' "$out/hls/master.m3u8" || fail "master CODECS: $(cat "$out/hls/master.m3u8")"
 grep -q 'RESOLUTION=640x360' "$out/hls/master.m3u8" || fail "master RESOLUTION: $(cat "$out/hls/master.m3u8")"
+[ "$(grep -c '^#EXT-X-STREAM-INF' "$out/hls/master.m3u8")" = 3 ] || fail "expected 3 rungs: $(cat "$out/hls/master.m3u8")"
+for rung in 480p 720p; do
+  diff <(grep EXTINF "$out/hls/360p/index.m3u8") <(grep EXTINF "$out/hls/$rung/index.m3u8") || fail "$rung segments do not line up with 360p"
+done
 tail -1 "$out/hls/360p/index.m3u8" | grep -q '#EXT-X-ENDLIST' || fail "rung playlist lacks ENDLIST"
 probe=$(docker run --rm --read-only --network none -v "$out:/o:ro" --entrypoint ffprobe "$WORKER_IMAGE" \
   -v error -allowed_extensions ALL -show_entries stream=codec_name,width,height,sample_rate,channels:format=duration \
@@ -118,7 +131,23 @@ echo "$probe" | grep -q "codec_name=h264|width=640|height=360" || fail "ffprobe 
 echo "$probe" | grep -q "codec_name=aac|sample_rate=48000|channels=2" || fail "ffprobe audio: $probe"
 echo "ok: master playlist plays in ffprobe ($(echo "$probe" | grep -o 'duration=[0-9.]*' | head -1))"
 
-# 5. A corrupt source fails cleanly.
+# 5. Audio only, then a 720p source whose video is copied instead of encoded.
+create() {
+  curl -fsS "${auth[@]}" -H "Content-Type: application/json" "$API/v1/videos" -d "{\"source_url\": \"$(presign "$1")\"}" | json "d['id']"
+}
+wait_for "$(create audio_only.m4a)"
+[ "$(echo "$video" | json "d['kind'] + ' ' + d['status'] + ' ' + d['renditions'][0]['codecs']")" = "audio ready mp4a.40.2" ] \
+  || fail "audio-only source: $video"
+echo "ok: audio-only source"
+
+rails runner "t = Tenant.find_by!(name: '${BOOTSTRAP_TENANT_NAME:-iglesium}'); t.update!(config: t.config.merge('remux_fast_path' => true))"
+wait_for "$(create h264_720p_2997.mp4)"
+rails runner "t = Tenant.find_by!(name: '${BOOTSTRAP_TENANT_NAME:-iglesium}'); t.update!(config: t.config.except('remux_fast_path'))"
+encoders=$(echo "$video" | json "' '.join(sorted(s['rung'] + ':' + s['metrics']['encoder'] for s in d['run']['stages'] if s['stage'] == 'encode'))")
+[ "$encoders" = "360p:libx264 480p:libx264 720p:copy" ] || fail "remux: $encoders"
+echo "ok: matching source copied into its rung ($encoders)"
+
+# 6. A corrupt source fails cleanly.
 bad_url=$(presign corrupt.mp4)
 bad=$(curl -fsS "${auth[@]}" -H "Content-Type: application/json" "$API/v1/videos" -d "{\"source_url\": \"$bad_url\"}" | json "d['id']")
 for _ in $(seq 1 60); do

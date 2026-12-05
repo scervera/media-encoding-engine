@@ -11,3 +11,4 @@ decisions D1–D13 are in [implementation-plan.md](../implementation-plan.md).
 | [0004](0004-claim-acknowledgement.md) | Claimed items get a short lease until the worker acknowledges | Accepted (M1) |
 | [0005](0005-mac-ffmpeg.md) | The Mac worker's ffmpeg is built from pinned source | Accepted (M2) |
 | [0006](0006-videotoolbox-encode.md) | VideoToolbox encode settings, and what lets encoders share a ladder | Accepted (M2) |
+| [0007](0007-remux-and-optional-stages.md) | Copying a source into its rung, and stages that may fail | Accepted (M3) |

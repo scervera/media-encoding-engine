@@ -23,6 +23,7 @@ type encodePayload struct {
 	SegmentSeconds int             `json:"segment_seconds"`
 	FrameRate      int             `json:"frame_rate"`
 	Filters        media.Filters   `json:"filters"`
+	SegmentCuts    []float64       `json:"segment_cuts"`
 	HasAudio       bool            `json:"has_audio"`
 	OutputPrefix   string          `json:"output_prefix"`
 	Loudness       *media.Loudness `json:"loudness"`
@@ -36,13 +37,13 @@ type encodePayload struct {
 // uploaded as rendition.json next to the rung playlist, so a retried item
 // whose upload already finished can complete without encoding again.
 type Rendition struct {
-	Width            int     `json:"width"`
-	Height           int     `json:"height"`
+	Width            int     `json:"width,omitempty"` // no size or frame rate for audio
+	Height           int     `json:"height,omitempty"`
 	Codec            string  `json:"codec"`
 	Codecs           string  `json:"codecs"`
 	PeakBandwidth    int64   `json:"peak_bandwidth"`
 	AverageBandwidth int64   `json:"average_bandwidth"`
-	FrameRate        float64 `json:"frame_rate"`
+	FrameRate        float64 `json:"frame_rate,omitempty"`
 	Bytes            int64   `json:"bytes"`
 	SegmentCount     int     `json:"segment_count"`
 	PlaylistPath     string  `json:"playlist_path"`
@@ -58,7 +59,8 @@ func (r *Runner) encode(ctx context.Context, item *protocol.WorkItem, report fun
 	if err := decode(item, &p); err != nil {
 		return nil, err
 	}
-	if p.Rung.Name == "" || p.Rung.Width <= 0 || p.Rung.Height <= 0 || p.OutputPrefix == "" {
+	if p.Rung.Name == "" || p.OutputPrefix == "" || (p.Rung.AudioOnly() && !p.HasAudio) ||
+		(!p.Rung.AudioOnly() && p.Rung.Width <= 0) {
 		return nil, failure.Permanent(failure.UnsupportedStage, "encode payload is missing the rung or output prefix")
 	}
 	playlistKey := p.OutputPrefix + "index.m3u8"
@@ -87,7 +89,7 @@ func (r *Runner) encode(ctx context.Context, item *protocol.WorkItem, report fun
 
 	spec := media.EncodeSpec{
 		Source: src.Path, Rung: p.Rung, FrameRate: p.FrameRate, SegmentSeconds: p.SegmentSeconds,
-		Filters: p.Filters, HasAudio: p.HasAudio, Encoder: r.encoder(item), UntaggedHD: summary.UntaggedHD,
+		Filters: p.Filters, HasAudio: p.HasAudio, Encoder: r.encoder(item, p.Rung), SegmentCuts: p.SegmentCuts, UntaggedHD: summary.UntaggedHD,
 	}
 	if p.HasAudio {
 		spec.Loudnorm, err = r.loudnorm(ctx, filepath.Dir(src.Path), p.Loudness)
@@ -96,14 +98,11 @@ func (r *Runner) encode(ctx context.Context, item *protocol.WorkItem, report fun
 		}
 	}
 
-	outDir := filepath.Join(r.ScratchDir, "work", fmt.Sprintf("%d-%d", item.ID, item.Attempt))
-	if err := os.RemoveAll(outDir); err != nil {
-		return nil, failure.Transient(failure.DiskPressure, err, "clear work directory")
+	outDir, cleanup, err := r.workDir(item)
+	if err != nil {
+		return nil, err
 	}
-	if err := os.MkdirAll(outDir, 0o700); err != nil {
-		return nil, failure.Transient(failure.DiskPressure, err, "create work directory")
-	}
-	defer os.RemoveAll(outDir)
+	defer cleanup()
 	spec.OutDir = outDir
 
 	encodeCtx, cancelEncode := context.WithCancel(ctx)
@@ -164,10 +163,18 @@ func (r *Runner) encode(ctx context.Context, item *protocol.WorkItem, report fun
 	}, nil
 }
 
-// encoder picks hardware when the host has it. A retried item uses x264, so one
-// source VideoToolbox cannot handle still gets encoded.
-func (r *Runner) encoder(item *protocol.WorkItem) media.Encoder {
-	if r.VideoToolbox && item.Attempt <= 1 {
+// encoder copies video that already fits the rung, else picks hardware when the
+// host has it. A retried item uses x264, so a source that cannot be copied or that
+// VideoToolbox cannot handle still gets encoded.
+func (r *Runner) encoder(item *protocol.WorkItem, rung media.Rung) media.Encoder {
+	switch {
+	case rung.AudioOnly():
+		return media.AAC
+	case item.Attempt > 1:
+		return media.X264
+	case rung.Remux:
+		return media.Copy
+	case r.VideoToolbox:
 		return media.VideoToolbox
 	}
 	return media.X264
@@ -186,7 +193,7 @@ func (r *Runner) alreadyPublished(ctx context.Context, playlistKey, renditionKey
 		return nil, nil // playlist without rendition.json: encode again
 	}
 	var rendition Rendition
-	if json.Unmarshal(data, &rendition) != nil || rendition.Height == 0 {
+	if json.Unmarshal(data, &rendition) != nil || rendition.SegmentCount == 0 {
 		return nil, nil
 	}
 	return &rendition, nil
@@ -244,6 +251,19 @@ func (r *Runner) describe(ctx context.Context, outDir string, p encodePayload, s
 		return Rendition{}, failure.Transient(failure.EncodeFailed, err, "read codecs")
 	}
 
+	total := int64(len(init))
+	for _, s := range playlist.Segments {
+		total += sizes[s.URI]
+	}
+	rendition := Rendition{
+		Codec: "h264", Codecs: codecs, PeakBandwidth: peak, AverageBandwidth: average,
+		Bytes: total, SegmentCount: len(playlist.Segments), PlaylistPath: "hls/" + p.Rung.Name + "/index.m3u8",
+	}
+	if p.Rung.AudioOnly() {
+		rendition.Codec = "aac"
+		return rendition, nil
+	}
+
 	// Probe init + first segment for the real dimensions and frame rate.
 	first := filepath.Join(outDir, playlist.Segments[0].URI)
 	sample := filepath.Join(outDir, "probe.mp4")
@@ -258,17 +278,9 @@ func (r *Runner) describe(ctx context.Context, outDir string, p encodePayload, s
 	if err != nil {
 		return Rendition{}, failure.Transient(failure.EncodeFailed, err, "probe encoded output")
 	}
-
-	total := int64(len(init))
-	for _, s := range playlist.Segments {
-		total += sizes[s.URI]
-	}
-	return Rendition{
-		Width: video.Width, Height: video.Height, Codec: "h264", Codecs: codecs,
-		PeakBandwidth: peak, AverageBandwidth: average, FrameRate: video.frameRate(float64(p.FrameRate)),
-		Bytes: total, SegmentCount: len(playlist.Segments),
-		PlaylistPath: "hls/" + p.Rung.Name + "/index.m3u8",
-	}, nil
+	rendition.Width, rendition.Height = video.Width, video.Height
+	rendition.FrameRate = video.frameRate(float64(p.FrameRate))
+	return rendition, nil
 }
 
 type probedVideo struct {

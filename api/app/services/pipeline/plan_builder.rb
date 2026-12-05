@@ -3,8 +3,6 @@ module Pipeline
   # (build spec: "Encoding spec"). The plan is stored on the run, and each rung
   # becomes an encode work item.
   class PlanBuilder
-    class UnsupportedMedia < StandardError; end
-
     SEGMENT_SECONDS = 6
     TARGET_FRAME_RATES = [ 24, 25, 30 ].freeze
 
@@ -17,27 +15,33 @@ module Pipeline
       { "name" => "360p",  "height" => 360,  "crf" => 24, "maxrate_k" => 800,  "vt_target_k" => 800,  "vt_max_k" => 1200, "audio_k" => 64 }
     ].freeze
 
-    def self.build(media_info, features)
-      new(media_info, features).build
+    # What an audio-only source gets instead of the ladder.
+    AUDIO_RUNG = { "name" => "audio", "audio_k" => 128, "first" => true }.freeze
+
+    # segment_cuts come from the worker when the source's keyframes allow its video
+    # to be copied (tenant flag remux_fast_path).
+    def self.build(media_info, features, segment_cuts: nil)
+      new(media_info, features, segment_cuts).build
     end
 
-    def initialize(media_info, features)
+    def initialize(media_info, features, segment_cuts)
       @media = media_info
+      @segment_cuts = segment_cuts
       @ladder = (features["ladder"] || {}).stringify_keys
     end
 
     def build
-      raise UnsupportedMedia, "audio-only sources are supported from M3" if @media.kind == "audio"
-
-      rungs = select_rungs
+      rungs = @media.kind == "audio" ? [ AUDIO_RUNG ] : select_rungs
       {
         "version" => 1,
         "segment_seconds" => SEGMENT_SECONDS,
         "frame_rate" => target_frame_rate,
         "filters" => filters,
         "has_audio" => @media.has_audio?,
+        # Encoded rungs use the copied rung's cut points, so all segments line up.
+        "segment_cuts" => (@segment_cuts if rungs.any? { |rung| rung["remux"] }),
         "rungs" => rungs
-      }
+      }.compact
     end
 
     private
@@ -64,11 +68,15 @@ module Pipeline
 
     def rung(spec, first:)
       height = spec["height"]
-      spec.merge(
-        "width" => even(@media.width * height.to_f / @media.height),
-        "bufsize_k" => spec["maxrate_k"] * 2,
-        "first" => first
-      )
+      width = even(@media.width * height.to_f / @media.height)
+      spec.merge("width" => width, "bufsize_k" => spec["maxrate_k"] * 2, "first" => first,
+                 "remux" => remux?(spec, width))
+    end
+
+    # The source is this rung already: same size, and no heavier than an encode.
+    def remux?(spec, width)
+      !@segment_cuts.nil? && @media.copyable_video? && [ @media.width, @media.height ] == [ width, spec["height"] ] &&
+        @media.video_bit_rate.to_i.between?(1, spec["vt_max_k"] * 1000)
     end
 
     # Nearest of 24, 25 and 30, capped at 30.

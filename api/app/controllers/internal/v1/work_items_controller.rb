@@ -65,7 +65,7 @@ module Internal
         payload = item.payload.merge(
           "run_id" => run.public_id, "video_id" => video.public_id, "tenant_id" => run.tenant.public_id
         )
-        payload["source_url"] = video.source_url if item.stage.in?(%w[fetch encode])
+        payload["source_url"] = video.source_url if item.stage.in?(%w[fetch encode assets])
         {
           id: item.id,
           stage: item.stage,

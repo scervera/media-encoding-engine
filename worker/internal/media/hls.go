@@ -71,10 +71,12 @@ func ParsePlaylist(text string) (Playlist, error) {
 	return p, scanner.Err()
 }
 
-// Bandwidth computes the master playlist's BANDWIDTH (peak segment bitrate) and
-// AVERAGE-BANDWIDTH from segment sizes and durations, in bits per second.
+// Bandwidth computes the master playlist's BANDWIDTH (peak) and AVERAGE-BANDWIDTH
+// from segment sizes and durations, in bits per second. The peak is RFC 8216's: the
+// highest rate over any run of segments lasting 0.5 to 1.5 target durations. A very
+// short last segment therefore cannot inflate it on its own.
 func Bandwidth(segments []Segment, sizes map[string]int64) (peak, average int64, err error) {
-	var totalBits, totalSeconds float64
+	var totalBits, totalSeconds, target float64
 	for _, s := range segments {
 		size, ok := sizes[s.URI]
 		if !ok {
@@ -83,15 +85,25 @@ func Bandwidth(segments []Segment, sizes map[string]int64) (peak, average int64,
 		if s.Duration <= 0 {
 			continue
 		}
-		bits := float64(size * 8)
-		if rate := int64(bits/s.Duration + 0.5); rate > peak {
-			peak = rate
-		}
-		totalBits += bits
+		totalBits += float64(size * 8)
 		totalSeconds += s.Duration
+		target = max(target, s.Duration)
 	}
 	if totalSeconds == 0 {
 		return 0, 0, errors.New("playlist has no timed segments")
+	}
+	for i := range segments {
+		var bits, seconds float64
+		for _, s := range segments[i:] {
+			seconds += s.Duration
+			if seconds > 1.5*target {
+				break
+			}
+			bits += float64(sizes[s.URI] * 8)
+			if seconds >= 0.5*target {
+				peak = max(peak, int64(bits/seconds+0.5))
+			}
+		}
 	}
 	return peak, int64(totalBits/totalSeconds + 0.5), nil
 }
@@ -122,6 +134,9 @@ func HasAudioTrack(init []byte) bool {
 
 // Codecs builds the CODECS attribute for a rung.
 func Codecs(init []byte) (string, error) {
+	if indexOf(init, []byte("avcC")) < 0 && HasAudioTrack(init) {
+		return "mp4a.40.2", nil
+	}
 	video, err := AVCCodec(init)
 	if err != nil {
 		return "", err

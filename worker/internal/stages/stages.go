@@ -1,5 +1,6 @@
-// Package stages runs work items: fetch (download and probe the source) and
-// encode (one rung to CMAF HLS, uploading segments as ffmpeg writes them).
+// Package stages runs work items: fetch (download and probe the source), encode
+// (one rung to CMAF HLS, uploading segments as ffmpeg writes them) and assets
+// (poster and thumbnail sprite).
 package stages
 
 import (
@@ -46,6 +47,8 @@ func (r *Runner) Run(ctx context.Context, item *protocol.WorkItem, report func(f
 		return r.fetch(ctx, item, report)
 	case "encode":
 		return r.encode(ctx, item, report)
+	case "assets":
+		return r.assets(ctx, item, report)
 	default:
 		return nil, failure.Permanent(failure.UnsupportedStage, "this worker does not run %q items", item.Stage)
 	}
@@ -58,6 +61,8 @@ type basePayload struct {
 	SourceURL      string `json:"source_url"`
 	TimeoutSeconds int    `json:"timeout_seconds"`
 	MaxSourceBytes int64  `json:"max_source_bytes"`
+	// FindSegmentCuts asks fetch whether the video could be copied into a rung.
+	FindSegmentCuts bool `json:"find_segment_cuts"`
 }
 
 func decode(item *protocol.WorkItem, into any) error {
@@ -85,6 +90,9 @@ func (r *Runner) sourceDir(runID string) (string, error) {
 	}
 	return filepath.Join(r.ScratchDir, "sources", runID), nil
 }
+
+// segmentSeconds is the engine's HLS segment length (the plan always uses it).
+const segmentSeconds = 6
 
 const verifiedMarker = "source.sha256"
 
@@ -177,6 +185,14 @@ func (r *Runner) fetch(ctx context.Context, item *protocol.WorkItem, report func
 	if err != nil {
 		return nil, err
 	}
+	var cuts []float64
+	if summary := media.Summarize(probe); p.FindSegmentCuts && summary.VideoCodec == "h264" {
+		keyframes, err := r.Tools.Keyframes(ctx, result.Path, summary.Start)
+		if err != nil {
+			return nil, err
+		}
+		cuts, _ = media.SegmentCuts(keyframes, summary.Duration, segmentSeconds)
+	}
 	report(100)
 	r.Log.Info("source fetched", "run_id", p.RunID, "bytes", result.Bytes, "cached", cached,
 		"fetch_seconds", fmt.Sprintf("%.1f", fetchSeconds))
@@ -184,6 +200,8 @@ func (r *Runner) fetch(ctx context.Context, item *protocol.WorkItem, report func
 		"bytes":  result.Bytes,
 		"sha256": result.SHA256,
 		"probe":  probe,
+		// Null when the video cannot be copied.
+		"segment_cuts": cuts,
 		"metrics": map[string]any{
 			"fetch_seconds": round(fetchSeconds),
 			"probe_seconds": round(time.Since(probeStarted).Seconds()),

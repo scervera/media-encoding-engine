@@ -18,4 +18,11 @@ RSpec.describe Pipeline::MasterPlaylist do
       360p/index.m3u8
     M3U8
   end
+
+  it "leaves out size and frame rate for audio" do
+    audio = Rendition.new(name: "audio", peak_bandwidth: 140_000, average_bandwidth: 130_000, codecs: "mp4a.40.2")
+    expect(described_class.render([ audio ])).to include(
+      %(#EXT-X-STREAM-INF:BANDWIDTH=140000,AVERAGE-BANDWIDTH=130000,CODECS="mp4a.40.2"\naudio/index.m3u8)
+    )
+  end
 end

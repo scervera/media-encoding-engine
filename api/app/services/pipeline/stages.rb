@@ -7,6 +7,7 @@ module Pipeline
       case item.stage
       when "fetch" then fetched(item, result)
       when "encode" then encoded(item, result)
+      when "assets" then assets_written(item, result)
       end
     end
 
@@ -34,32 +35,54 @@ module Pipeline
       run.update!(source_bytes: bytes, source_sha256: result["sha256"])
       record_probe_stage(run, result)
 
-      begin
-        plan = PlanBuilder.build(media, run.features)
-      rescue PlanBuilder::UnsupportedMedia => error
-        return Coordinator.fail_run!(run, "invalid_media", error.message)
-      end
-      plan["rungs"] = plan["rungs"].first(Coordinator.max_rungs)
+      plan = PlanBuilder.build(media, run.features, segment_cuts: result["segment_cuts"])
       run.update!(plan: plan)
+      source = { "bytes" => bytes, "sha256" => result["sha256"] }
 
       timeout = [ 2.hours.to_i, (3 * media.duration).ceil ].max
       plan["rungs"].each do |rung|
         Coordinator.create_item!(
           run, "encode",
           rung: rung["name"],
-          priority: rung["first"] ? Coordinator::FIRST_RUNG_PRIORITY : nil,
+          priority: encode_priority(rung),
           payload: {
             "rung" => rung,
             "segment_seconds" => plan["segment_seconds"],
             "frame_rate" => plan["frame_rate"],
             "filters" => plan["filters"],
+            "segment_cuts" => plan["segment_cuts"],
             "has_audio" => plan["has_audio"],
             "output_prefix" => "#{run.output_prefix}hls/#{rung["name"]}/",
-            "source" => { "bytes" => bytes, "sha256" => result["sha256"] },
+            "source" => source,
             "timeout_seconds" => timeout
-          }
+          }.compact
         )
       end
+      return unless media.kind == "video" && run.features["thumbnails"]
+
+      Coordinator.create_item!(run, "assets", payload: {
+        "width" => media.width, "height" => media.height, "filters" => plan["filters"],
+        "output_prefix" => run.output_prefix, "source" => source, "timeout_seconds" => 10.minutes.to_i
+      })
+    end
+
+    def encode_priority(rung)
+      return Coordinator::REMUX_PRIORITY if rung["remux"]
+
+      Coordinator::FIRST_RUNG_PRIORITY if rung["first"]
+    end
+
+    # Poster and sprite are uploaded: record them.
+    def assets_written(item, result)
+      run = item.run
+      Array(result["assets"]).each do |asset|
+        path = asset.fetch("path")
+        Artifact.find_or_initialize_by(run: run, path: path).update!(
+          tenant: run.tenant, video: run.video, kind: asset.fetch("kind"), bytes: asset["bytes"],
+          content_type: MediaEngine::Storage.headers_for(path)[:content_type], metadata: asset["metadata"] || {}
+        )
+      end
+      FinalizeRunJob.perform_later(run.id)
     end
 
     # A rung's segments and playlist are uploaded: record the rendition and

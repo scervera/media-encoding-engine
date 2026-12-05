@@ -12,13 +12,14 @@ transcript, with outputs on Cloudflare R2. It replaces Cloudflare Stream.
 
 ## Status
 
-M1 is done: `POST /v1/videos` with a presigned source URL runs fetch, probe, one
-software (x264) rung as CMAF HLS with 6-second segments, and publish. The video
-becomes `playable` and then `ready` with a master playlist in the output bucket.
+M3 is built: `POST /v1/videos` with a presigned source URL runs fetch, probe, the full
+ladder as CMAF HLS, a poster and a thumbnail sprite. The video is `playable` after its
+first rung and `ready` after the last. Audio-only sources work too, and a source that
+already matches a rung can be copied instead of encoded (tenant flag `remux_fast_path`).
 M2 adds the Mac worker with hardware encoding, built and tested on a MacBook Pro;
-its install on the Mac Studio is still to do. The full ladder (`PIPELINE_MAX_RUNGS`),
-thumbnails, audio, transcripts, webhooks, playback and the Stream compatibility layer
-follow in M3–M8 ([plan](docs/implementation-plan.md)).
+its install on the Mac Studio is still to do. Audio files, transcripts, webhooks,
+playback delivery and the Stream compatibility layer follow in M4–M8
+([plan](docs/implementation-plan.md)).
 
 ## Layout
 
@@ -46,9 +47,10 @@ scripts/pipeline-test.sh                 # a fixture through fetch, encode and p
 
 `scripts/pipeline-test.sh` uploads a fixture to a stand-in for IGLESIUM's bucket
 (`iglesium-app-sources-dev`), creates a video from a presigned URL, waits for
-`ready`, then checks the stage timeline, object headers, the playlists and that
-ffprobe plays the master playlist. It also checks that a corrupt source fails
-with `invalid_media`.
+its run to finish, then checks the stage timeline, object headers, the playlists and
+that ffprobe plays the master playlist. It also checks an audio-only source, a source
+copied into its rung, and that a corrupt source fails with `invalid_media`. For real
+browsers, see [`docs/runbooks/playback-check.md`](docs/runbooks/playback-check.md).
 
 Try it by hand:
 

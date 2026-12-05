@@ -54,6 +54,10 @@ func (t Tools) Probe(ctx context.Context, file string) (json.RawMessage, error) 
 // ProbeSummary is the part of ffprobe output the worker itself uses.
 type ProbeSummary struct {
 	Duration float64
+	// Start is the file's first timestamp. ffmpeg subtracts it from every frame.
+	Start float64
+	// VideoCodec is empty when there is no video.
+	VideoCodec string
 	// UntaggedHD is true for HD video that does not say which YUV matrix it uses.
 	UntaggedHD bool
 }
@@ -62,11 +66,13 @@ type ProbeSummary struct {
 func Summarize(probe json.RawMessage) ProbeSummary {
 	var p struct {
 		Format struct {
-			Duration string `json:"duration"`
+			Duration  string `json:"duration"`
+			StartTime string `json:"start_time"`
 		} `json:"format"`
 		Streams []struct {
 			Duration   string `json:"duration"`
 			CodecType  string `json:"codec_type"`
+			CodecName  string `json:"codec_name"`
 			Width      int    `json:"width"`
 			Height     int    `json:"height"`
 			ColorSpace string `json:"color_space"`
@@ -82,8 +88,10 @@ func Summarize(probe json.RawMessage) ProbeSummary {
 		}
 	}
 	summary := ProbeSummary{Duration: d}
+	summary.Start, _ = strconv.ParseFloat(p.Format.StartTime, 64)
 	for _, s := range p.Streams {
 		if s.CodecType == "video" {
+			summary.VideoCodec = s.CodecName
 			untagged := s.ColorSpace == "" || s.ColorSpace == "unknown"
 			summary.UntaggedHD = untagged && min(s.Width, s.Height) > 576
 			break
@@ -156,6 +164,20 @@ const TonemapChain = "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,to
 // ffmpeg's autorotate on decode; the plan's width and height are already the
 // upright display size.
 func VideoFilters(spec EncodeSpec) string {
+	chain := normalize(spec)
+	if spec.FrameRate > 0 {
+		chain = append(chain, fmt.Sprintf("fps=%d", spec.FrameRate))
+	}
+	chain = append(chain,
+		fmt.Sprintf("scale=%d:%d:flags=bicubic", spec.Rung.Width, spec.Rung.Height),
+		"setsar=1",
+		"format=yuv420p",
+	)
+	return strings.Join(chain, ",")
+}
+
+// normalize turns any source into progressive SDR BT.709 frames.
+func normalize(spec EncodeSpec) []string {
 	var chain []string
 	if spec.Filters.Deinterlace {
 		chain = append(chain, "yadif=mode=send_frame:parity=auto:deint=interlaced")
@@ -168,15 +190,7 @@ func VideoFilters(spec EncodeSpec) string {
 		// convert it, but untagged HD is BT.709 already: label it, don't convert.
 		chain = append(chain, "setparams=colorspace=bt709")
 	}
-	if spec.FrameRate > 0 {
-		chain = append(chain, fmt.Sprintf("fps=%d", spec.FrameRate))
-	}
-	chain = append(chain,
-		fmt.Sprintf("scale=%d:%d:flags=bicubic", spec.Rung.Width, spec.Rung.Height),
-		"setsar=1",
-		"format=yuv420p",
-	)
-	return strings.Join(chain, ",")
+	return chain
 }
 
 // timestampOffset is added to every output timestamp. Encoders reorder frames
@@ -202,20 +216,28 @@ func EncodeArgs(spec EncodeSpec) []string {
 		// frames come back to memory, so the same filters apply either way.
 		args = append(args, "-hwaccel", "videotoolbox")
 	}
-	args = append(args, "-protocol_whitelist", "file", "-i", "file:"+abs, "-map", "0:v:0")
+	args = append(args, "-protocol_whitelist", "file", "-i", "file:"+abs)
+	if !spec.Rung.AudioOnly() {
+		args = append(args, "-map", "0:v:0")
+	}
 	if spec.HasAudio {
 		args = append(args, "-map", "0:a:0")
 	}
-	args = append(args, "-map_metadata", "-1", "-map_chapters", "-1", "-vf", VideoFilters(spec))
-	if spec.Encoder == VideoToolbox {
-		args = append(args, videoToolboxArgs(spec, segment)...)
-	} else {
-		args = append(args, x264Args(spec)...)
+	args = append(args, "-map_metadata", "-1", "-map_chapters", "-1")
+	switch {
+	case spec.Rung.AudioOnly():
+	case spec.Encoder == Copy:
+		args = append(args, "-c:v", "copy")
+	default:
+		args = append(args, "-vf", VideoFilters(spec))
+		if spec.Encoder == VideoToolbox {
+			args = append(args, videoToolboxArgs(spec, segment)...)
+		} else {
+			args = append(args, x264Args(spec)...)
+		}
+		args = append(args, "-force_key_frames", forcedKeyframes(spec.SegmentCuts, segment),
+			"-color_range", "tv", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709")
 	}
-	args = append(args,
-		"-force_key_frames", fmt.Sprintf("expr:gte(t,n_forced*%d)", segment),
-		"-color_range", "tv", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
-	)
 	if spec.HasAudio {
 		if spec.Loudnorm != "" {
 			args = append(args, "-af", spec.Loudnorm)
@@ -229,6 +251,17 @@ func EncodeArgs(spec EncodeSpec) []string {
 		"-hls_fmp4_init_filename", "init.mp4", "-start_number", "1",
 		"-hls_segment_filename", "seg_%05d.m4s", "index.m3u8",
 	)
+}
+
+func forcedKeyframes(cuts []float64, segment int) string {
+	if cuts == nil {
+		return fmt.Sprintf("expr:gte(t,n_forced*%d)", segment)
+	}
+	times := []string{"0"}
+	for _, cut := range cuts {
+		times = append(times, strconv.FormatFloat(cut, 'f', 6, 64))
+	}
+	return strings.Join(times, ",")
 }
 
 func x264Args(spec EncodeSpec) []string {

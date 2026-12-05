@@ -83,6 +83,21 @@ module Pipeline
       HDR_TRANSFERS.include?(video_stream&.dig("color_transfer"))
     end
 
+    # Whether the video can go into a rung as it is, without encoding. The worker
+    # checks keyframe spacing and the plan builder checks size and bitrate.
+    def copyable_video?
+      return false unless video_stream && video_stream["codec_name"] == "h264"
+
+      %w[High Main].include?(video_stream["profile"]) && video_stream["pix_fmt"] == "yuv420p" &&
+        frame_rate.to_f.between?(1, 30.01) && !variable_frame_rate? && !interlaced? && rotation.zero? && !hdr? &&
+        [ nil, "0:1", "1:1" ].include?(video_stream["sample_aspect_ratio"]) &&
+        [ nil, "unknown", "bt709" ].include?(video_stream["color_space"])
+    end
+
+    def video_bit_rate
+      (video_stream&.dig("bit_rate") || @format["bit_rate"])&.to_i
+    end
+
     def to_h
       {
         "kind" => kind,

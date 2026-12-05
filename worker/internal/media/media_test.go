@@ -161,8 +161,9 @@ seg_00002.m4s
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 4.8 Mbit over 6 s = 800 kbps; 2.4 Mbit over 2 s = 1200 kbps peak; 7.2 Mbit / 8 s = 900 kbps.
-	if peak != 1_200_000 || average != 900_000 {
+	// 4.8 Mbit over 6 s = 800 kbps; with the last 2 s, 7.2 Mbit over 8 s = 900 kbps. The
+	// last segment alone (1200 kbps) is too short to count as a peak.
+	if peak != 900_000 || average != 900_000 {
 		t.Fatalf("peak %d average %d", peak, average)
 	}
 	if _, _, err := Bandwidth(p.Segments, map[string]int64{"seg_00001.m4s": 1}); err == nil {
@@ -188,5 +189,46 @@ func TestCodecsFromAvcC(t *testing.T) {
 	}
 	if _, err := Codecs([]byte("no box here")); err == nil {
 		t.Fatal("expected an error without avcC")
+	}
+}
+
+func TestSegmentCuts(t *testing.T) {
+	every := func(step float64, n int) (out []float64) {
+		for i := range n {
+			out = append(out, float64(i)*step)
+		}
+		return out
+	}
+	cuts, ok := SegmentCuts(every(2, 10), 20, 6)
+	if !ok || !slices.Equal(cuts, []float64{6, 12, 18}) {
+		t.Errorf("2 s keyframes: %v %v", cuts, ok)
+	}
+	// Keyframes off the 6 s grid: the first at or after each multiple of 6.
+	cuts, ok = SegmentCuts(every(5, 5), 24, 6)
+	if !ok || !slices.Equal(cuts, []float64{10, 15, 20}) {
+		t.Errorf("5 s keyframes: %v %v", cuts, ok)
+	}
+	if cuts, ok := SegmentCuts([]float64{0}, 6, 6); !ok || cuts == nil || len(cuts) != 0 {
+		t.Errorf("a one-segment video can be copied and has no cuts: %v %v", cuts, ok)
+	}
+	for name, keyframes := range map[string][]float64{"too far apart": every(8, 3), "late start": {1, 3, 5}, "none": nil} {
+		if _, ok := SegmentCuts(keyframes, 20, 6); ok {
+			t.Errorf("%s should not be copied", name)
+		}
+	}
+}
+
+func TestSpriteIndex(t *testing.T) {
+	s := PlanSprite(45*60, Rung{Width: 1920, Height: 1080})
+	if s.Interval != 14 || s.Tiles != 193 || s.TileWidth != 160 {
+		t.Errorf("unexpected sprite for a sermon: %+v", s)
+	}
+	if s := PlanSprite(60.02, Rung{Width: 1280, Height: 720}); s.Tiles != 30 {
+		t.Errorf("60.02 s has 30 tiles, got %d", s.Tiles)
+	}
+	vtt := PlanSprite(23, Rung{Width: 1280, Height: 720}).VTT("sprite.jpg", 23)
+	if !strings.HasPrefix(vtt, "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nsprite.jpg#xywh=0,0,160,90\n") ||
+		!strings.HasSuffix(vtt, "00:00:22.000 --> 00:00:23.000\nsprite.jpg#xywh=160,90,160,90\n") {
+		t.Errorf("unexpected index:\n%s", vtt)
 	}
 }

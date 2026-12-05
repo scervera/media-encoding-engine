@@ -2,10 +2,12 @@ module Pipeline
   # Owns a run's work items: starts runs, hands items to workers under leases,
   # and moves the run and video forward as items complete or fail.
   #
-  # M1 stages:
+  # Stages:
   #   fetch  (worker) downloads the source and probes it; the API then builds the plan
   #   encode (worker) one per rung; uploads segments as written, the rung playlist last
+  #   assets (worker) poster and thumbnail sprite
   #   publish (control job) writes the master playlist; first rung => playable, all => ready
+  #   finalize (control job) closes the run once nothing is left to do
   class Coordinator
     LEASE_DURATION = 120.seconds
     # A claim response can be lost: the worker restarted while its long poll was
@@ -18,9 +20,14 @@ module Pipeline
     # Retries from the spec's stage table (max attempts = retries + 1).
     STAGE_POLICY = {
       "fetch" => { max_attempts: 4, priority: 5 },
-      "encode" => { max_attempts: 3, priority: 20 }
+      "encode" => { max_attempts: 3, priority: 20 },
+      "assets" => { max_attempts: 3, priority: 30 }
     }.freeze
+    # Copying a rung takes seconds, so it goes before even the first encoded one.
+    REMUX_PRIORITY = 9
     FIRST_RUNG_PRIORITY = 10
+    # A video plays without these, so their failure does not fail the run.
+    OPTIONAL_STAGES = %w[assets].freeze
 
     # A failed run with one of these codes resumes after PATCH with a fresh source URL.
     RESUMABLE_ERRORS = %w[source_expired source_unreachable].freeze
@@ -28,12 +35,6 @@ module Pipeline
     class LeaseLost < StandardError; end
 
     class << self
-      # Until M3 builds the full ladder with progressive publishing, only the
-      # first rung is encoded. Set PIPELINE_MAX_RUNGS to encode more.
-      def max_rungs
-        ENV.fetch("PIPELINE_MAX_RUNGS", "1").to_i.clamp(1, PlanBuilder::RUNGS.size)
-      end
-
       def start_run!(video, features:, kind: "initial")
         ProcessingRun.transaction do
           run = video.processing_runs.create!(
@@ -44,7 +45,8 @@ module Pipeline
           # The worker enforces the size cap while streaming, before the probe.
           create_item!(run, "fetch", payload: {
             "timeout_seconds" => 30.minutes.to_i,
-            "max_source_bytes" => video.tenant.effective_config["max_source_bytes"].to_i
+            "max_source_bytes" => video.tenant.effective_config["max_source_bytes"].to_i,
+            "find_segment_cuts" => video.tenant.effective_config["remux_fast_path"] == true
           })
           run
         end
@@ -206,7 +208,11 @@ module Pipeline
         else
           item.update!(attributes.merge(status: "failed"))
           stage_run_for(item).update!(status: "failed", finished_at: Time.current, error: "#{error_code}: #{message}".truncate(2000))
-          fail_run!(item.run, error_code, message)
+          if OPTIONAL_STAGES.include?(item.stage)
+            FinalizeRunJob.perform_later(item.run_id)
+          else
+            fail_run!(item.run, error_code, message)
+          end
         end
       end
 

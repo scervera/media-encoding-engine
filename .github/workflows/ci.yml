@@ -36,7 +36,7 @@ jobs:
       DB_USER: engine
       DB_PASSWORD: engine
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ruby/setup-ruby@v1
         with:
           working-directory: api
@@ -63,8 +63,8 @@ jobs:
       run:
         working-directory: worker
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: worker/go.mod
           cache-dependency-path: worker/go.sum
@@ -90,7 +90,7 @@ jobs:
       # Lets the pipeline test's sources come from Garage (http, private address).
       ALLOW_INSECURE_SOURCE_URLS: "true"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build images
         run: |
           scripts/setup.sh

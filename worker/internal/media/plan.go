@@ -14,7 +14,12 @@ type Rung struct {
 	VTMaxK    int    `json:"vt_max_k"`
 	AudioK    int    `json:"audio_k"`
 	First     bool   `json:"first"`
+	// Remux means the source's video already fits this rung and can be copied.
+	Remux bool `json:"remux"`
 }
+
+// AudioOnly reports whether the rung has no picture.
+func (r Rung) AudioOnly() bool { return r.Height == 0 }
 
 // Filters are the probe-driven normalizations from the plan.
 type Filters struct {
@@ -46,12 +51,14 @@ func (l Loudness) WithDefaults() Loudness {
 	return l
 }
 
-// Encoder is the H.264 encoder a rung is encoded with, by its ffmpeg name.
+// Encoder is how a rung's video is produced, by its ffmpeg name.
 type Encoder string
 
 const (
 	X264         Encoder = "libx264"
 	VideoToolbox Encoder = "h264_videotoolbox"
+	Copy         Encoder = "copy"
+	AAC          Encoder = "aac" // audio-only rungs
 )
 
 // EncodeSpec is everything one rung's ffmpeg run needs.
@@ -64,7 +71,10 @@ type EncodeSpec struct {
 	FrameRate      int
 	SegmentSeconds int
 	Filters        Filters
-	HasAudio       bool
+	// SegmentCuts are the keyframe times the encoder must use instead of every
+	// SegmentSeconds, so this rung lines up with one copied from the source.
+	SegmentCuts []float64
+	HasAudio    bool
 	// UntaggedHD comes from the source's ProbeSummary.
 	UntaggedHD bool
 	// Loudnorm is the measured second-pass filter, or "" to skip normalization.
