@@ -250,6 +250,10 @@ class KamalWithSecretsTest < Minitest::Test
     assert_match(/must be set/, message)
   end
 
+  def test_empty_file_as_a_locked_1password_serves_it
+    assert_match(/is empty\. If it is the 1Password mount, unlock 1Password/, error_for { SecretsFile.load(write_secrets("")) })
+  end
+
   def test_empty_override_means_the_default
     previous = ENV.fetch("MEDIA_ENGINE_SECRETS", nil)
     ENV["MEDIA_ENGINE_SECRETS"] = ""

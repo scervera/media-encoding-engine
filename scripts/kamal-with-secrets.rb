@@ -42,7 +42,12 @@ module SecretsFile
       raise Error, "#{path} must be readable only by you: chmod 600 \"#{path}\""
     end
 
-    values = parse(File.read(path))
+    text = File.read(path)
+    if text.strip.empty?
+      raise Error, "#{path} is empty. If it is the 1Password mount, unlock 1Password and allow " \
+                   "access when it asks, then run the command again."
+    end
+    values = parse(text)
     values.each_key.select { _1.end_with?("_PEM") }.each do |name|
       next if values[name].empty?
 
