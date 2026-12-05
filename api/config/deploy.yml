@@ -73,6 +73,11 @@ env:
     BACKUP_BUCKET: iglesium-video-engine-backups
     BACKUP_KEEP_DAYS: 30
     SMTP_PORT: 587
+    # TEMPORARY while a MacBook Pro is the only worker (5% disk free; it sleeps
+    # with the lid closed). Remove both when the Mac Studio takes over; the
+    # defaults are 20 percent and 5 minutes (Ops::Checks::DEFAULTS).
+    ALERT_DISK_FREE_PERCENT: 3
+    ALERT_WORKER_SILENT_MINUTES: 60
   secret:
     - DATABASE_URL
     - SECRET_KEY_BASE
