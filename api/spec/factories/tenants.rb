@@ -13,6 +13,12 @@ FactoryBot.define do
     tenant { video.tenant }
   end
 
+  factory :work_item do
+    run factory: :processing_run
+    tenant { run.tenant }
+    stage { "encode" }
+  end
+
   factory :webhook_endpoint do
     tenant
     url { "https://app.example/hooks/engine" }

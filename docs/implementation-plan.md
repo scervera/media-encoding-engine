@@ -174,6 +174,8 @@ Each milestone is a thin vertical slice that ends in a demonstrable state. Miles
 
 **Exit:** acceptance criterion 5. The R2 staging contract suite passes. The usage endpoint returns minutes for a test playback. The Chromecast check passes.
 
+**Built, not deployed.** Criterion 5 passes on the local stack: `scripts/edge-test.sh`, plus signed playback through the Worker in Chrome and Safari. See decision 0009. Left until the Cloudflare account is set up ([runbook](runbooks/cloudflare.md)): the deploy, the staging bucket suite, minutes from a real playback, and the Chromecast check.
+
 ### M6: Webhooks and hardening
 
 - `webhook_endpoints` CRUD with two-secret rotation. Delivery job: `Engine-Signature: t=..,v1=..`, `2xx` within 10 s counts as success, retries at 1m/5m/30m/2h/6h/24h, no redirects, an SSRF check on the target, and the response code plus first 1 KB logged.

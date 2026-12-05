@@ -18,7 +18,7 @@ key=$(rails engine:api_key:create TENANT="${BOOTSTRAP_TENANT_NAME:-iglesium}" LA
 curl -fsS -H "Authorization: Bearer $key" "$API/v1/tenant" | grep -q '"name"'
 status=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer mek_bad_bad" "$API/v1/tenant")
 [ "$status" = "401" ] || { echo "expected 401 for a bad key, got $status"; exit 1; }
-curl -fsS "$API/v1/openapi.json" | grep -q '"openapi"'
+curl -fsS "$API/v1/openapi.json" | grep '"openapi"' >/dev/null # not -q: it would cut curl off
 echo "ok: API key auth, OpenAPI document"
 
 worker_name="smoke-linux-$(date +%s)"

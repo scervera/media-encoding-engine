@@ -1,0 +1,20 @@
+// The playback Worker. Deploying and the account's setup: docs/runbooks/cloudflare.md
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "media-engine-edge",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "routes": [{ "pattern": "media.iglesium.com", "custom_domain": true }],
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "iglesium-video-engine" }],
+  "analytics_engine_datasets": [{ "binding": "VIEWS", "dataset": "media_engine_playback" }],
+  "vars": {
+    "OUTPUT_PREFIX": "video-engine/",
+    // The last one is Google Cast's receiver.
+    "ALLOWED_ORIGINS": "https://iglesium.com https://*.iglesium.com https://www.gstatic.com",
+    // The engine API's public address, for frames that do not exist yet.
+    "ENGINE_API_URL": ""
+  },
+  // Secrets, set with "wrangler secret put": PLAYBACK_TOKEN_SECRETS, EDGE_SECRET
+  "observability": { "enabled": true }
+}

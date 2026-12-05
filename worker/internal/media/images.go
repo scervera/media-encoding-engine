@@ -111,3 +111,9 @@ func (t Tools) image(ctx context.Context, source string, input, chain []string, 
 	}
 	return nil
 }
+
+// Frame writes the picture offset seconds into a clip of encoded output.
+func (t Tools) Frame(ctx context.Context, clip string, offset float64, height int, out string) error {
+	// -2 keeps the shape with an even width.
+	return t.image(ctx, clip, []string{"-ss", fmt.Sprintf("%.3f", offset)}, []string{jpeg(-2, height)}, out)
+}

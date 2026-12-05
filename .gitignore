@@ -67,3 +67,8 @@ yarn-debug.log*
 /storage/*
 !/storage/.keep
 /public/uploads
+
+# Edge Worker
+edge/node_modules/
+edge/dist/
+.wrangler/

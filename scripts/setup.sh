@@ -19,6 +19,8 @@ set_if_blank POSTGRES_PASSWORD "$(openssl rand -hex 24)"
 set_if_blank SECRET_KEY_BASE "$(openssl rand -hex 64)"
 set_if_blank AR_ENCRYPTION_PRIMARY_KEY "$(openssl rand -hex 32)"
 set_if_blank AR_ENCRYPTION_KEY_DERIVATION_SALT "$(openssl rand -hex 32)"
+set_if_blank PLAYBACK_TOKEN_SECRETS "$(openssl rand -hex 32)"
+set_if_blank EDGE_SECRET "$(openssl rand -hex 32)"
 set_if_blank GARAGE_RPC_SECRET "$(openssl rand -hex 32)"
 set_if_blank GARAGE_ADMIN_TOKEN "$(openssl rand -hex 32)"
 chmod 600 .env

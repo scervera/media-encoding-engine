@@ -1,6 +1,7 @@
 // Package stages runs work items: fetch (download and probe the source), encode
 // (one rung to CMAF HLS, uploading segments as ffmpeg writes them), assets (poster
-// and thumbnail sprite), audio (the listening copy) and transcribe.
+// and thumbnail sprite), audio (the listening copy), transcribe and frame (one
+// picture of a published video).
 package stages
 
 import (
@@ -54,6 +55,8 @@ func (r *Runner) Run(ctx context.Context, item *protocol.WorkItem, report func(f
 		return r.assets(ctx, item, report)
 	case "audio":
 		return r.audio(ctx, item, report)
+	case "frame":
+		return r.frame(ctx, item)
 	case "transcribe":
 		return r.transcribe(ctx, item, report)
 	default:

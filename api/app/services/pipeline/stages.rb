@@ -7,7 +7,7 @@ module Pipeline
       case item.stage
       when "fetch" then fetched(item, result)
       when "encode" then encoded(item, result)
-      when "assets", "audio" then assets_written(item, result)
+      when "assets", "audio", "frame" then assets_written(item, result)
       when "transcribe" then transcribed(item, result)
       end
     end

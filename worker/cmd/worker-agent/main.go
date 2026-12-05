@@ -85,7 +85,10 @@ func main() {
 		Log:          log,
 	}
 	executor.PruneSources(cfg.SourceCacheTTL)
-	lanes := []runner.Lane{{Slots: cfg.MaxConcurrentEncodes, Stages: []string{"fetch", "encode", "assets", "audio"}}}
+	lanes := []runner.Lane{
+		{Slots: cfg.MaxConcurrentEncodes, Stages: []string{"fetch", "encode", "assets", "audio"}},
+		{Slots: 1, Stages: []string{"frame"}}, // a viewer is waiting
+	}
 	if cfg.WhisperModel != "" {
 		engine, err := transcription(cfg, log)
 		if err != nil {

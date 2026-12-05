@@ -151,14 +151,14 @@ func (s *S3) Exists(ctx context.Context, key string) (bool, error) {
 	return false, fmt.Errorf("head %s: %w", key, err)
 }
 
-// Get reads a small object.
+// Get reads an object of up to 64 MiB, such as a segment.
 func (s *S3) Get(ctx context.Context, key string) ([]byte, error) {
 	out, err := s.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(key)})
 	if err != nil {
 		return nil, fmt.Errorf("get %s: %w", key, err)
 	}
 	defer out.Body.Close()
-	return io.ReadAll(io.LimitReader(out.Body, 16<<20))
+	return io.ReadAll(io.LimitReader(out.Body, 64<<20))
 }
 
 func isNotFound(err error) bool {

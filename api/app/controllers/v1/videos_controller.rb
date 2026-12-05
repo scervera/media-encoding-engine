@@ -47,7 +47,11 @@ module V1
         attributes[:visibility] = params[:visibility]
       end
 
-      video.update!(attributes)
+      # Together, so the edge never keeps serving a video that is now signed.
+      Video.transaction do
+        video.update!(attributes)
+        Playback::Index.write(video) if attributes.key?(:visibility)
+      end
       Pipeline::Coordinator.resume!(video) if attributes.key?(:source_url)
       render json: VideoPresenter.new(video.reload)
     end

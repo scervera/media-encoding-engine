@@ -31,6 +31,7 @@ class PublishRunJob < ApplicationJob
       elsif video.status == "playable" && ready
         video.transition_to!(:ready)
       end
+      Playback::Index.write(video)
       FinalizeRunJob.perform_later(run.id) if ready
     end
   end

@@ -39,7 +39,7 @@ class VideoPresenter
       finished_at: run.finished_at&.iso8601,
       features: run.features,
       transcript_status: run.transcript_status,
-      stages: run.stage_runs.order(:id).map do |stage|
+      stages: run.stage_runs.where.not(stage: "frame").order(:id).map do |stage|
         {
           stage: stage.stage,
           rung: stage.rung.presence,

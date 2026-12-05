@@ -6,6 +6,7 @@ module Pipeline
   #   fetch  (worker) downloads the source and probes it; the API then builds the plan
   #   encode (worker) one per rung; uploads segments as written, the rung playlist last
   #   assets (worker) poster and thumbnail sprite
+  #   frame  (worker) one frame a viewer asked for, at any time after publishing
   #   audio, transcribe (worker) listening copy and transcript, when requested
   #   publish (control job) writes the master playlist; first rung => playable, all => ready
   #   finalize (control job) closes the run once nothing is left to do
@@ -24,13 +25,14 @@ module Pipeline
       "encode" => { max_attempts: 3, priority: 20 },
       "assets" => { max_attempts: 3, priority: 30 },
       "audio" => { max_attempts: 3, priority: 30 },
-      "transcribe" => { max_attempts: 3, priority: 30 }
+      "transcribe" => { max_attempts: 3, priority: 30 },
+      "frame" => { max_attempts: 2, priority: 1 }
     }.freeze
     # Copying a rung takes seconds, so it goes before even the first encoded one.
     REMUX_PRIORITY = 9
     FIRST_RUNG_PRIORITY = 10
     # A video plays without these, so their failure does not fail the run.
-    OPTIONAL_STAGES = %w[assets audio transcribe].freeze
+    OPTIONAL_STAGES = %w[assets audio transcribe frame].freeze
 
     # A failed run with one of these codes resumes after PATCH with a fresh source URL.
     RESUMABLE_ERRORS = %w[source_expired source_unreachable].freeze

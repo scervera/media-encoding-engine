@@ -13,14 +13,16 @@ transcript, with outputs on Cloudflare R2. It replaces Cloudflare Stream.
 
 ## Status
 
-M4 is built: `POST /v1/videos` with a presigned source URL runs fetch, probe, the full
+M5 is built: `POST /v1/videos` with a presigned source URL runs fetch, probe, the full
 ladder as CMAF HLS, a poster and a thumbnail sprite. The video is `playable` after its
 first rung and `ready` after the last. Audio-only sources work too, and a source that
 already matches a rung can be copied instead of encoded (tenant flag `remux_fast_path`).
 On request it also writes a transcript with captions and a listening copy of the audio.
 The Mac worker encodes and transcribes in hardware, built and tested on a MacBook Pro;
-its install on the Mac Studio is still to do. Playback delivery, webhooks and the Stream
-compatibility layer follow in M5–M8
+its install on the Mac Studio is still to do. An edge Worker serves playback, with signed
+links, frames on demand and viewing analytics. It is not deployed yet
+([runbook](docs/runbooks/cloudflare.md)). Webhooks and the Stream compatibility layer
+follow in M6–M8
 ([plan](docs/implementation-plan.md)).
 
 ## Layout
@@ -29,7 +31,8 @@ compatibility layer follow in M5–M8
 | --- | --- |
 | `api/` | Rails 8 API: native `/v1`, worker protocol `/internal/v1`, control jobs (Solid Queue) |
 | `worker/` | Go worker agent: claims work items over HTTPS and runs ffmpeg and Whisper |
-| `infra/` | Garage config for dev and CI; R2, CORS and DNS config arrive in M5 |
+| `edge/` | Cloudflare Worker that serves all playback (TypeScript) |
+| `infra/` | Garage config for dev and CI |
 | `scripts/` | Setup, Garage bootstrap, smoke and pipeline tests, fixture generation |
 | `fixtures/` | Short test videos for the normalization cases (HDR, interlaced, rotated, VFR, no audio, silence, corrupt) |
 | `docs/` | Plan, OpenAPI, Stream inventory, decisions, benchmarks and runbooks |
@@ -115,6 +118,15 @@ On a Mac the agent detects VideoToolbox and encodes in hardware.
 
 `scripts/make-fixtures.sh` regenerates `fixtures/` and the probe JSON used by the
 API's plan specs.
+
+Edge Worker (Node 24):
+
+```sh
+cd edge
+npm ci
+npm test                                  # runs in Cloudflare's own runtime, locally
+../scripts/edge-test.sh                   # against the running Compose stack
+```
 
 ## Configuration
 

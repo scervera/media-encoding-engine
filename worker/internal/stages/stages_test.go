@@ -1,10 +1,12 @@
 package stages
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/jpeg"
 	"io"
 	"log/slog"
 	"net/http"
@@ -630,4 +632,45 @@ func (f fakeTranscriber) Transcribe(_ context.Context, chunks []transcribe.Chunk
 	return transcribe.Output{Language: "en", Segments: []transcribe.Segment{
 		{Start: 1, End: 2, Text: "Columbia", Words: []transcribe.Word{{W: "Columbia", Start: 1, End: 2}}},
 	}}, nil
+}
+
+func TestFrame(t *testing.T) {
+	requireFFmpeg(t)
+	store := newMemStore()
+	r := newRunner(t, store)
+	dir := t.TempDir()
+	// Black for 6 s, then white for 4.
+	spec := media.EncodeSpec{
+		Source: filepath.Join(dir, "in.mp4"), OutDir: dir, FrameRate: 30, SegmentSeconds: 6, Encoder: media.X264,
+		Rung: media.Rung{Name: "360p", Width: 640, Height: 360, CRF: 30, MaxrateK: 900, BufsizeK: 1800},
+	}
+	if out, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=640x360:r=30:d=6",
+		"-f", "lavfi", "-i", "color=white:s=640x360:r=30:d=4", "-filter_complex", "concat", "-pix_fmt", "yuv420p", spec.Source).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if err := r.Tools.Encode(context.Background(), spec, func(media.Progress) {}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"index.m3u8", "init.mp4", "seg_00001.m4s", "seg_00002.m4s"} {
+		if err := store.PutFile(context.Background(), "p/hls/360p/"+name, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 5.9 and 6.0 are on either side of the cut. 99 is past the end.
+	for at, white := range map[float64]bool{0: false, 5.9: false, 6: true, 9: true, 99: true} {
+		item := workItem(t, 1, "frame", map[string]any{
+			"time": at, "height": 180, "output_prefix": "p/", "playlist_path": "hls/360p/index.m3u8", "path": "frames/f.jpg",
+		})
+		if _, err := r.Run(context.Background(), item, func(float64) {}); err != nil {
+			t.Fatalf("at %g: %v", at, err)
+		}
+		picture, err := jpeg.Decode(bytes.NewReader(store.objects["p/frames/f.jpg"]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		red, _, _, _ := picture.At(100, 100).RGBA()
+		if size := picture.Bounds().Size(); size.X != 320 || size.Y != 180 || (red > 0x8000) != white {
+			t.Errorf("at %g: %v, red %x, want white %v", at, size, red, white)
+		}
+	}
 }

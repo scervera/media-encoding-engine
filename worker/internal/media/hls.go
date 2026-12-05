@@ -148,3 +148,18 @@ func Codecs(init []byte) (string, error) {
 }
 
 func indexOf(data, needle []byte) int { return bytes.Index(data, needle) }
+
+// At returns the segment that holds a moment, and how far into it that is. The last
+// segment holds every later moment too, but stops short of its end, where there may be
+// no frame.
+func (p Playlist) At(seconds float64) (Segment, float64) {
+	start := 0.0
+	for _, s := range p.Segments[:len(p.Segments)-1] {
+		if seconds < start+s.Duration {
+			return s, seconds - start
+		}
+		start += s.Duration
+	}
+	last := p.Segments[len(p.Segments)-1]
+	return last, max(0, min(seconds-start, last.Duration-0.1))
+}
