@@ -13,7 +13,12 @@ servers:
       - <%= ENV.fetch("ENGINE_SERVER", "107.6.54.18") %>
     env:
       clear:
-        RAILS_MAX_THREADS: 3
+        # Each worker slot holds a thread for up to 25 s while it waits for work
+        # (the Mac agent has 4: two encode, one frame, one transcribe). Keep this
+        # well above the total slots, or API, edge and heartbeat requests queue
+        # behind idle waits. It also sizes the database pool: two web containers
+        # overlap during a deploy, within Postgres's max_connections of 40.
+        RAILS_MAX_THREADS: 12
   # Solid Queue: publishing, webhooks, sweepers, health checks and backups.
   control:
     hosts:
