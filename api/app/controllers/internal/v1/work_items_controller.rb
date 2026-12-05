@@ -19,7 +19,8 @@ module Internal
 
         deadline = Time.current + params.fetch(:wait_seconds, MAX_WAIT_SECONDS).to_f.clamp(0, MAX_WAIT_SECONDS)
         loop do
-          item = Pipeline::Coordinator.claim(Current.worker, names, stages: stages)
+          item = Pipeline::Coordinator.claim(Current.worker, names, stages: stages,
+                                                                     free_disk_bytes: capabilities["free_disk_bytes"])
           return render(json: { work_item: item_json(item) }) if item
           break if Time.current + POLL_INTERVAL > deadline
 

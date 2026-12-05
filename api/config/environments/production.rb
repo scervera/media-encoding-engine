@@ -66,4 +66,27 @@ Rails.application.configure do
   #
   # Skip DNS rebinding protection for the default health check endpoint.
   # config.host_authorization = { exclude: ->(request) { request.path == "/up" } }
+
+  # Alert emails (Ops::Alerts) go through SMTP when SMTP_ADDRESS is set. Without
+  # it, alerts are only logged.
+  config.action_mailer.perform_deliveries = ENV["SMTP_ADDRESS"].present?
+  config.action_mailer.raise_delivery_errors = true
+  config.action_mailer.delivery_method = :smtp
+  config.action_mailer.smtp_settings = {
+    address: ENV["SMTP_ADDRESS"],
+    port: Integer(ENV.fetch("SMTP_PORT", 587)),
+    user_name: ENV["SMTP_USERNAME"].presence,
+    password: ENV["SMTP_PASSWORD"].presence,
+    authentication: ENV["SMTP_USERNAME"].present? ? :plain : nil,
+    enable_starttls_auto: true,
+    open_timeout: 10,
+    read_timeout: 20
+  }.compact
+
+  # Behind Cloudflare: see MediaEngine::CloudflareProxies.
+  if ENV.fetch("TRUST_CLOUDFLARE_PROXIES", "false") == "true"
+    require_relative "../../lib/media_engine/cloudflare_proxies"
+    config.action_dispatch.trusted_proxies =
+      ActionDispatch::RemoteIp::TRUSTED_PROXIES + MediaEngine::CloudflareProxies::RANGES
+  end
 end

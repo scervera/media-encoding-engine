@@ -16,3 +16,4 @@ decisions D1–D13 are in [implementation-plan.md](../implementation-plan.md).
 | [0009](0009-edge-delivery.md) | Playback delivery | Accepted (M5) |
 | [0010](0010-reprocess-delete-webhooks.md) | Reprocessing, deleting and webhooks | Accepted (M6) |
 | [0011](0011-stream-compat.md) | The Stream-compatible API | Accepted (M7) |
+| [0012](0012-production.md) | Production: hosting, backups, alerts and burst workers | Accepted (M8) |

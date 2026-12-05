@@ -29,6 +29,7 @@ type Capabilities struct {
 	Cores                int    `json:"cores,omitempty"`
 	MemoryBytes          uint64 `json:"memory_bytes,omitempty"`
 	FreeDiskBytes        uint64 `json:"free_disk_bytes,omitempty"`
+	TotalDiskBytes       uint64 `json:"total_disk_bytes,omitempty"`
 	MaxConcurrentEncodes int    `json:"max_concurrent_encodes,omitempty"`
 	OS                   string `json:"os,omitempty"`
 	Arch                 string `json:"arch,omitempty"`

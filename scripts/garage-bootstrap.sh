@@ -14,7 +14,7 @@ GARAGE=${GARAGE:-"docker compose exec -T -e RUST_LOG=warn garage /garage"}
 KEY_ID=${GARAGE_KEY_ID:-GK0000000000000000000000de}
 SECRET=${GARAGE_SECRET_KEY:-0000000000000000000000000000000000000000000000000000000000000dev}
 # iglesium-app-sources-dev stands in for IGLESIUM's own bucket in the pipeline test.
-BUCKETS=${GARAGE_BUCKETS:-"iglesium-video-engine-dev iglesium-video-engine-test iglesium-app-sources-dev"}
+BUCKETS=${GARAGE_BUCKETS:-"iglesium-video-engine-dev iglesium-video-engine-test iglesium-app-sources-dev iglesium-video-engine-backups-dev"}
 CAPACITY=${GARAGE_CAPACITY:-10G}
 
 garage() { $GARAGE "$@"; }

@@ -22,6 +22,7 @@
         "cores": { "type": "integer" },
         "memory_bytes": { "type": "integer" },
         "free_disk_bytes": { "type": "integer" },
+        "total_disk_bytes": { "type": "integer", "description": "Size of the scratch file system; the engine alerts when free space falls below 20 percent of it." },
         "max_concurrent_encodes": { "type": "integer" },
         "os": { "type": "string" },
         "arch": { "type": "string" },

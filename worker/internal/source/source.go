@@ -387,11 +387,19 @@ func checkDisk(dir string, need int64, factor float64) error {
 
 // FreeBytes reports the space available to this user on dir's filesystem.
 func FreeBytes(dir string) (uint64, error) {
+	free, _, err := DiskBytes(dir)
+	return free, err
+}
+
+// DiskBytes returns the space available to the agent on dir's file system, and
+// the file system's size. The engine alerts when the first falls below a share
+// of the second.
+func DiskBytes(dir string) (free, total uint64, err error) {
 	var stat syscall.Statfs_t
 	if err := syscall.Statfs(dir, &stat); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return stat.Bavail * uint64(stat.Bsize), nil
+	return stat.Bavail * uint64(stat.Bsize), stat.Blocks * uint64(stat.Bsize), nil
 }
 
 // HashFile returns a file's SHA-256 (hex) and size.

@@ -18,6 +18,15 @@ module Pipeline
     # (the acknowledgement) extends it to LEASE_DURATION.
     ACK_WINDOW = 20.seconds
     MAX_BACKOFF = 15.minutes
+    # The failure code a stopping worker reports for the item it hands back.
+    WORKER_SHUTDOWN = "worker_shutdown"
+    # A worker without the scratch disk for an item reports this.
+    DISK_PRESSURE = "disk_pressure"
+    # Scratch a source needs: the source, its decoded audio and the segments being
+    # written. The agent checks the same factor before downloading.
+    SCRATCH_FACTOR = 3
+    # Stages that work from the source file (a frame works from a rendition).
+    SOURCE_STAGES = %w[encode assets audio transcribe].freeze
 
     # Retries from the spec's stage table (max attempts = retries + 1).
     STAGE_POLICY = {
@@ -58,11 +67,13 @@ module Pipeline
       end
 
       # Hands the best eligible item to the worker, or returns nil. Workers say which
-      # stages they want; without that, any will do.
-      def claim(worker, capability_names, stages: nil)
+      # stages they want; without that, any will do. A worker that reports its free
+      # scratch disk only gets items that fit.
+      def claim(worker, capability_names, stages: nil, free_disk_bytes: nil)
         release_unacknowledged!
         WorkItem.transaction do
           claimable = stages ? WorkItem.claimable.where(stage: stages) : WorkItem.claimable
+          claimable = claimable.where(min_scratch_bytes: ..free_disk_bytes.to_i) if free_disk_bytes.to_i.positive?
           item = claimable
             .where("requires <@ ?::jsonb", capability_names.to_json)
             .order(:priority, :id)
@@ -107,7 +118,13 @@ module Pipeline
         MediaEngine::Deadlock.retrying do # two items of one run can fail together
           item.with_lock do
             verify_lease!(item, lease_token)
-            record_failure!(item, error_code, message, retryable)
+            if error_code == WORKER_SHUTDOWN
+              release_for_shutdown!(item)
+            elsif error_code == DISK_PRESSURE && (free = item.lease_owner&.capabilities&.dig("free_disk_bytes").to_i).positive?
+              release_for_bigger_disk!(item, free)
+            else
+              record_failure!(item, error_code, message, retryable)
+            end
           end
         end
       end
@@ -142,6 +159,30 @@ module Pipeline
 
       def expired_leases
         WorkItem.where(status: "leased").where("lease_expires_at < ?", Time.current)
+      end
+
+      # A worker that is stopping (deploy, restart, scale-down) hands its item
+      # back. Nothing went wrong with the item, so it is offered again at once
+      # and the attempt is not counted.
+      def release_for_shutdown!(item)
+        item.update!(status: "available", attempts: [ item.attempts - 1, 0 ].max, available_at: nil,
+                     lease_owner: nil, lease_token: nil, lease_expires_at: nil, acknowledged_at: nil)
+        stage_run_for(item).update!(status: "pending", attempts: item.attempts, started_at: nil, progress: 0)
+        Rails.logger.info({ event: "work_item.released", work_item_id: item.id, stage: item.stage,
+                            run_id: item.run.public_id, reason: WORKER_SHUTDOWN }.to_json)
+      end
+
+      # The worker could not fit the item on its scratch disk. Ask for more than it
+      # had, so a worker with a larger disk (the Mac) takes it; the attempt is not
+      # counted. If no worker has that much, the item waits and the queue_age alert
+      # fires.
+      def release_for_bigger_disk!(item, free)
+        item.update!(status: "available", attempts: [ item.attempts - 1, 0 ].max, available_at: nil,
+                     lease_owner: nil, lease_token: nil, lease_expires_at: nil, acknowledged_at: nil,
+                     min_scratch_bytes: [ item.min_scratch_bytes, free + 1 ].max, last_error_code: DISK_PRESSURE)
+        stage_run_for(item).update!(status: "pending", attempts: item.attempts, started_at: nil, progress: 0)
+        Rails.logger.warn({ event: "work_item.needs_bigger_disk", work_item_id: item.id, stage: item.stage,
+                            run_id: item.run.public_id, min_scratch_bytes: item.min_scratch_bytes }.to_json)
       end
 
       def requeue_unacknowledged!(item)
@@ -189,8 +230,9 @@ module Pipeline
 
       def create_item!(run, stage, rung: "", payload: {}, requires: [], depends_on: [], priority: nil)
         policy = STAGE_POLICY.fetch(stage)
+        scratch = SOURCE_STAGES.include?(stage) ? run.source_bytes.to_i * SCRATCH_FACTOR : 0
         item = run.work_items.create!(
-          tenant: run.tenant, stage: stage, rung: rung, payload: payload, requires: requires,
+          tenant: run.tenant, stage: stage, rung: rung, payload: payload, requires: requires, min_scratch_bytes: scratch,
           depends_on: depends_on, priority: priority || policy[:priority], max_attempts: policy[:max_attempts],
           status: depends_on.empty? ? "available" : "blocked"
         )

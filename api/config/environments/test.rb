@@ -45,4 +45,8 @@ Rails.application.configure do
   config.active_record.encryption.key_derivation_salt ||= "test-key-derivation-salt-not-secret"
 
   config.active_job.queue_adapter = :test
+
+  # Alert emails are collected in ActionMailer::Base.deliveries.
+  config.action_mailer.delivery_method = :test
+  config.action_mailer.default_url_options = { host: "example.com" }
 end

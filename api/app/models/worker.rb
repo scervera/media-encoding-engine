@@ -2,7 +2,8 @@
 # only the /internal/v1 worker protocol, with their own token.
 class Worker < ApplicationRecord
   TOKEN_KIND = "mew".freeze
-  KINDS = %w[mac linux].freeze
+  # burst: started and stopped by Burst::Provisioner, so it is not missed when silent.
+  KINDS = %w[mac linux burst].freeze
 
   public_id_prefix "wkr"
 

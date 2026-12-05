@@ -1,0 +1,26 @@
+<% if @fired.any? -%>
+New alerts:
+<% @fired.each do |alert| -%>
+- <%= alert.key %>: <%= alert.summary %>
+<% end -%>
+
+<% end -%>
+<% if @reminded.any? -%>
+Still failing:
+<% @reminded.each do |alert| -%>
+- <%= alert.key %> (since <%= alert.fired_at.utc.iso8601 %>): <%= alert.summary %>
+<% end -%>
+
+<% end -%>
+<% if @resolved.any? -%>
+Recovered:
+<% @resolved.each do |alert| -%>
+- <%= alert.key %> (failing <%= alert.fired_at.utc.iso8601 %> to <%= alert.resolved_at.utc.iso8601 %>)
+<% end -%>
+
+<% end -%>
+<% if @still_firing.any? -%>
+Also still failing: <%= @still_firing.map(&:key).join(", ") %>
+
+<% end -%>
+What to do: docs/runbooks/operations.md

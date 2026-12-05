@@ -52,9 +52,12 @@ module MediaEngine
 
     attr_reader :bucket
 
-    def initialize(bucket: self.class.bucket, client: nil)
+    # credentials: { access_key_id:, secret_access_key: } for a bucket with its own
+    # token (database backups); the output bucket's R2_* variables otherwise.
+    def initialize(bucket: self.class.bucket, client: nil, credentials: nil)
       @bucket = bucket
       @client = client
+      @credentials = credentials
     end
 
     def client
@@ -111,8 +114,8 @@ module MediaEngine
     def client_options
       options = {
         region: ENV.fetch("S3_REGION", "auto"),
-        access_key_id: ENV.fetch("R2_ACCESS_KEY_ID"),
-        secret_access_key: ENV.fetch("R2_SECRET_ACCESS_KEY"),
+        access_key_id: @credentials ? @credentials.fetch(:access_key_id) : ENV.fetch("R2_ACCESS_KEY_ID"),
+        secret_access_key: @credentials ? @credentials.fetch(:secret_access_key) : ENV.fetch("R2_SECRET_ACCESS_KEY"),
         force_path_style: ENV.fetch("S3_FORCE_PATH_STYLE", "false") == "true"
       }
       options[:endpoint] = ENV["S3_ENDPOINT"] if ENV["S3_ENDPOINT"].present?

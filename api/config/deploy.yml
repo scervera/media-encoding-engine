@@ -1,0 +1,119 @@
+# Production deploy of the engine API (D9): `bin/kamal deploy` from api/.
+# Runbook: docs/runbooks/production.md. Secrets: .kamal/secrets.
+#
+# Sized for one 2 vCPU / 2 GB server running the web and control roles and
+# Postgres: one Puma process, one Solid Queue process per queue group, and a
+# small Postgres.
+service: media-engine-api
+image: media-engine-api
+
+servers:
+  web:
+    hosts:
+      - <%= ENV.fetch("ENGINE_SERVER", "107.6.54.18") %>
+    env:
+      clear:
+        RAILS_MAX_THREADS: 3
+  # Solid Queue: publishing, webhooks, sweepers, health checks and backups.
+  control:
+    hosts:
+      - <%= ENV.fetch("ENGINE_SERVER", "107.6.54.18") %>
+    cmd: ./bin/jobs
+    env:
+      clear:
+        # Two worker pools of 3 threads, plus the dispatcher and scheduler.
+        RAILS_MAX_THREADS: 8
+        JOB_CONCURRENCY: 1
+
+# Cloudflare proxies engine.iglesium.com to this server (orange cloud, SSL mode
+# "Full (strict)"). The certificate is a Cloudflare Origin CA certificate, which
+# only Cloudflare trusts, so the server is not reachable over HTTPS by name
+# without going through Cloudflare.
+proxy:
+  host: engine.iglesium.com
+  app_port: 3000
+  ssl:
+    certificate_pem: ORIGIN_CERTIFICATE_PEM
+    private_key_pem: ORIGIN_PRIVATE_KEY_PEM
+  forward_headers: true
+  # Workers long-poll claims for up to 25 seconds.
+  response_timeout: 60
+  # Database only: a bucket check every 3 seconds would be wasted requests.
+  healthcheck:
+    path: /readyz
+    interval: 3
+    timeout: 5
+
+# Kamal's local registry: images are pushed to the server over SSH, so no
+# registry account is needed.
+registry:
+  server: localhost:5555
+
+builder:
+  arch: amd64
+  # The image includes docs/openapi.json, so it builds from the repository root.
+  # .kamal/hooks/pre-build refuses to build with uncommitted changes.
+  context: ..
+  dockerfile: Dockerfile
+
+env:
+  clear:
+    FORCE_SSL: "false" # Cloudflare and kamal-proxy terminate TLS; /healthz must answer over HTTP
+    TRUST_CLOUDFLARE_PROXIES: "true"
+    RAILS_LOG_LEVEL: info
+    ENGINE_HOST: engine.iglesium.com
+    BOOTSTRAP_TENANT_NAME: iglesium
+    PLAYBACK_BASE_URL: https://media.iglesium.com
+    OUTPUT_BUCKET: iglesium-video-engine
+    OUTPUT_PREFIX: video-engine/
+    S3_REGION: auto
+    S3_ENDPOINT: https://7c4a5bfec757cac2b030075041954de9.r2.cloudflarestorage.com
+    CLOUDFLARE_ACCOUNT_ID: 7c4a5bfec757cac2b030075041954de9
+    BACKUP_ENABLED: "true"
+    BACKUP_BUCKET: iglesium-video-engine-backups
+    BACKUP_KEEP_DAYS: 30
+    SMTP_PORT: 587
+  secret:
+    - DATABASE_URL
+    - SECRET_KEY_BASE
+    - AR_ENCRYPTION_PRIMARY_KEY
+    - AR_ENCRYPTION_KEY_DERIVATION_SALT
+    - R2_ACCESS_KEY_ID
+    - R2_SECRET_ACCESS_KEY
+    - BACKUP_ACCESS_KEY_ID
+    - BACKUP_SECRET_ACCESS_KEY
+    - PLAYBACK_TOKEN_SECRETS
+    - EDGE_SECRET
+    - CLOUDFLARE_ANALYTICS_TOKEN
+    - ALERT_EMAIL
+    - MAIL_FROM
+    - SMTP_ADDRESS
+    - SMTP_USERNAME
+    - SMTP_PASSWORD
+
+accessories:
+  db:
+    image: postgres:17.12-alpine
+    host: <%= ENV.fetch("ENGINE_SERVER", "107.6.54.18") %>
+    # Only on the server itself; the app reaches it over Kamal's Docker network
+    # as media-engine-api-db.
+    port: "127.0.0.1:5432:5432"
+    env:
+      clear:
+        POSTGRES_USER: engine
+        POSTGRES_DB: engine_production
+      secret:
+        - POSTGRES_PASSWORD
+    # Small: the engine's tables are tiny next to 2 GB of RAM.
+    cmd: >-
+      postgres -c shared_buffers=128MB -c effective_cache_size=512MB -c work_mem=4MB
+      -c maintenance_work_mem=64MB -c max_connections=40
+    directories:
+      - data:/var/lib/postgresql/data
+
+aliases:
+  console: app exec --interactive --reuse --roles=web "bin/rails console"
+  shell: app exec --interactive --reuse --roles=web "bash"
+  rake: app exec --reuse --roles=web "bin/rails"
+  logs: app logs -f
+  health: app exec --reuse --roles=web "bin/rails engine:health"

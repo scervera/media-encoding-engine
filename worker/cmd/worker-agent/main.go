@@ -134,7 +134,7 @@ func detectCapabilities(ctx context.Context, cfg config.Config) func() protocol.
 	}
 	return func() protocol.Capabilities {
 		now := caps
-		now.FreeDiskBytes, _ = source.FreeBytes(cfg.ScratchDir)
+		now.FreeDiskBytes, now.TotalDiskBytes, _ = source.DiskBytes(cfg.ScratchDir)
 		return now
 	}
 }

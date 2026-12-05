@@ -142,6 +142,19 @@ RSpec.describe Pipeline::Coordinator do
     end
   end
 
+  describe "scratch disk" do
+    it "asks for three times the source on disk for the stages that read the source" do
+      item = claim!(worker)
+      described_class.complete!(item, item.lease_token, fetch_result(bytes: 1_000_000))
+      needs = run.work_items.where.not(stage: "fetch").pluck(:stage, :min_scratch_bytes).uniq
+      expect(needs).to all(satisfy { |_stage, bytes| bytes == 3_000_000 })
+
+      expect(described_class.claim(worker, [], free_disk_bytes: 2_000_000)).to be_nil
+      expect(described_class.claim(worker, [], free_disk_bytes: 3_000_000)).to be_present
+      expect(described_class.claim(worker, [])).to be_present # a worker that does not say is not limited
+    end
+  end
+
   describe ".fail!" do
     it "retries transient errors with backoff, then fails the run" do
       item = claim!(worker)
@@ -158,6 +171,30 @@ RSpec.describe Pipeline::Coordinator do
       expect(item.reload.status).to eq("failed")
       expect(video.reload).to have_attributes(status: "failed", error_code: "source_unreachable")
       expect(run.reload.status).to eq("failed")
+    end
+
+    it "takes an item back from a stopping worker at once, without using an attempt" do
+      item = claim!(worker)
+      described_class.heartbeat!(item, item.lease_token, progress: 40)
+      described_class.fail!(item, item.lease_token, error_code: "worker_shutdown", retryable: true)
+      expect(item.reload).to have_attributes(status: "available", attempts: 0, available_at: nil,
+                                             lease_owner_id: nil, acknowledged_at: nil)
+      expect(described_class.stage_run_for(item)).to have_attributes(status: "pending", progress: 0)
+
+      reclaimed = claim!(Worker.issue!(name: "replacement", kind: "linux").first)
+      expect(reclaimed).to have_attributes(id: item.id, attempts: 1)
+      expect(video.reload.status).not_to eq("failed")
+    end
+
+    it "leaves an item that did not fit for a worker with a bigger disk, without using an attempt" do
+      small = Worker.issue!(name: "burst", kind: "linux").first
+      small.update!(capabilities: { "free_disk_bytes" => 1_000 })
+      item = described_class.claim(small, [], free_disk_bytes: 1_000)
+      described_class.fail!(item, item.lease_token, error_code: "disk_pressure", retryable: true)
+      expect(item.reload).to have_attributes(status: "available", attempts: 0, min_scratch_bytes: 1_001)
+
+      expect(described_class.claim(small, [], free_disk_bytes: 1_000)).to be_nil
+      expect(described_class.claim(worker, [], free_disk_bytes: 10_000)).to have_attributes(id: item.id)
     end
 
     it "fails fast on permanent errors" do

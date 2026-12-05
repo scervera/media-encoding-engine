@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_04_000005) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_05_000003) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -46,6 +46,30 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_000005) do
     t.index ["video_id"], name: "index_artifacts_on_video_id"
   end
 
+  create_table "burst_scale_events", force: :cascade do |t|
+    t.string "provisioner", null: false
+    t.integer "from_count", null: false
+    t.integer "to_count", null: false
+    t.text "reason", null: false
+    t.text "error"
+    t.datetime "created_at", null: false
+    t.index ["created_at"], name: "index_burst_scale_events_on_created_at"
+  end
+
+  create_table "database_backups", force: :cascade do |t|
+    t.string "status", default: "running", null: false
+    t.string "object_key"
+    t.bigint "bytes"
+    t.datetime "started_at", null: false
+    t.datetime "finished_at"
+    t.text "error"
+    t.datetime "verified_at"
+    t.text "verify_error"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["status", "finished_at"], name: "index_database_backups_on_status_and_finished_at"
+  end
+
   create_table "idempotency_keys", force: :cascade do |t|
     t.bigint "tenant_id", null: false
     t.string "key", null: false
@@ -57,6 +81,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_000005) do
     t.index ["created_at"], name: "index_idempotency_keys_on_created_at"
     t.index ["tenant_id", "key"], name: "index_idempotency_keys_on_tenant_id_and_key", unique: true
     t.index ["tenant_id"], name: "index_idempotency_keys_on_tenant_id"
+  end
+
+  create_table "ops_alerts", force: :cascade do |t|
+    t.string "key", null: false
+    t.string "status", default: "firing", null: false
+    t.text "summary", null: false
+    t.datetime "fired_at", null: false
+    t.datetime "notified_at"
+    t.datetime "resolved_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["key"], name: "index_ops_alerts_on_key", unique: true
   end
 
   create_table "processing_runs", force: :cascade do |t|
@@ -401,6 +437,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_000005) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.datetime "acknowledged_at"
+    t.bigint "min_scratch_bytes", default: 0, null: false
     t.index ["lease_expires_at"], name: "index_work_items_on_lease_expires_at", where: "((status)::text = 'leased'::text)"
     t.index ["lease_owner_id"], name: "index_work_items_on_lease_owner_id"
     t.index ["run_id", "stage", "rung"], name: "index_work_items_on_run_id_and_stage_and_rung", unique: true

@@ -59,4 +59,8 @@ Rails.application.configure do
   # Fixed, non-secret encryption keys for development only. Production reads them from the environment.
   config.active_record.encryption.primary_key ||= "development-primary-key-not-secret-000000"
   config.active_record.encryption.key_derivation_salt ||= "development-key-derivation-salt-not-secret"
+
+  # Alert emails are written to the log instead of being sent.
+  config.action_mailer.delivery_method = :test
+  config.action_mailer.perform_deliveries = false
 end

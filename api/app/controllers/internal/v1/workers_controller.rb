@@ -3,7 +3,7 @@ module Internal
     class WorkersController < BaseController
       # Capabilities a worker may report. Work items route on these (build spec: "Routing").
       CAPABILITY_KEYS = %i[
-        videotoolbox metal_whisper hw_encode cores memory_bytes free_disk_bytes
+        videotoolbox metal_whisper hw_encode cores memory_bytes free_disk_bytes total_disk_bytes
         max_concurrent_encodes os arch agent_version
       ].freeze
 

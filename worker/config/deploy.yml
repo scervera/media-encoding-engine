@@ -1,0 +1,45 @@
+# Linux encoding workers (D9): `bin/kamal deploy` from worker/, released
+# separately from the API. No host runs one yet: the API server is too small to
+# encode. Set WORKER_HOSTS (comma-separated) to the machines that should.
+# Runbook: docs/runbooks/production.md.
+service: video-engine-worker
+image: video-engine-worker
+
+primary_role: worker
+
+servers:
+  worker:
+    hosts: <%= ENV.fetch("WORKER_HOSTS", "").split(",").map(&:strip).reject(&:empty?).to_json %>
+    # The same lockdown as docker-compose.yml: read-only root, scratch in tmpfs,
+    # no capabilities.
+    options:
+      read-only: true
+      tmpfs: /scratch:size=<%= ENV.fetch("WORKER_SCRATCH_SIZE", "20g") %>,mode=1777
+      cap-drop: ALL
+      security-opt: no-new-privileges:true
+
+# On SIGTERM the agent hands its items back to the queue at once (they are
+# offered to another worker without using an attempt), then exits. The wait only
+# needs to cover those few requests.
+drain_timeout: 60
+
+registry:
+  server: localhost:5555
+
+builder:
+  arch: amd64
+  context: ..
+  dockerfile: Dockerfile
+
+env:
+  clear:
+    ENGINE_API_URL: https://engine.iglesium.com
+    SCRATCH_DIR: /scratch
+    MAX_CONCURRENT_ENCODES: <%= ENV.fetch("WORKER_SLOTS", "1") %>
+    OUTPUT_BUCKET: iglesium-video-engine
+    S3_REGION: auto
+    S3_ENDPOINT: https://7c4a5bfec757cac2b030075041954de9.r2.cloudflarestorage.com
+  secret:
+    - WORKER_TOKEN
+    - R2_ACCESS_KEY_ID
+    - R2_SECRET_ACCESS_KEY

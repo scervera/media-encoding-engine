@@ -122,4 +122,39 @@ namespace :engine do
       puts endpoint.secret
     end
   end
+
+  desc "Print the engine's metrics and failing health checks as JSON"
+  task health: :environment do
+    checks = Ops::Checks.new
+    failures = checks.failures
+    puts JSON.pretty_generate(metrics: checks.metrics, failing: failures.map(&:to_h),
+                              alerts_firing: OpsAlert.firing.order(:key).pluck(:key))
+    exit(1) if failures.any?
+  end
+
+  namespace :alerts do
+    desc "Send a test alert email to ALERT_EMAIL"
+    task test: :environment do
+      abort "ALERT_EMAIL is not set" unless Ops::Alerts.recipient
+      alert = OpsAlert.create!(key: "test:#{SecureRandom.hex(3)}", summary: "A test alert from engine:alerts:test.",
+                               fired_at: Time.current, status: "resolved", resolved_at: Time.current)
+      OpsAlertMailer.with(fired: [ alert.id ], reminded: [], resolved: []).summary.deliver_now
+      alert.destroy!
+      puts "Sent a test alert to #{Ops::Alerts.recipient}"
+    end
+  end
+
+  namespace :backup do
+    desc "Back up the database to the bucket now"
+    task run: :environment do
+      record = Ops::Backup.new.run!
+      puts "Backed up #{record.bytes} bytes to #{record.object_key}"
+    end
+
+    desc "Restore the newest backup into a scratch database and check it"
+    task verify: :environment do
+      record = Ops::Backup.new.verify!
+      puts "Restored #{record.object_key} into a scratch database: OK"
+    end
+  end
 end

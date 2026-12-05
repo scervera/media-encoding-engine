@@ -1,0 +1,13 @@
+#!/bin/sh
+# The image builds from the working tree (config/deploy.yml sets a build
+# context), so refuse to ship uncommitted or unpushed changes.
+set -e
+if [ -n "$(git status --porcelain)" ]; then
+  echo "Uncommitted changes; commit them before deploying:" >&2
+  git status --short >&2
+  exit 1
+fi
+if ! git merge-base --is-ancestor HEAD "@{upstream}" 2>/dev/null; then
+  echo "HEAD is not pushed; push it before deploying." >&2
+  exit 1
+fi
