@@ -188,7 +188,7 @@
                         },
                         "payload": {
                           "type": "object",
-                          "description": "Stage input. Includes the presigned source_url for fetch and encode."
+                          "description": "Stage input. Includes the presigned source_url for the stages that read the source."
                         }
                       }
                     }
@@ -209,6 +209,23 @@
                 "properties": {
                   "capabilities": {
                     "type": "object"
+                  },
+                  "stages": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "fetch",
+                        "probe",
+                        "encode",
+                        "publish",
+                        "assets",
+                        "audio",
+                        "transcribe",
+                        "frame",
+                        "finalize"
+                      ]
+                    }
                   },
                   "wait_seconds": {
                     "type": "number",

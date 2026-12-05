@@ -100,16 +100,16 @@ func (w *WorkItem) HeartbeatInterval() time.Duration {
 	return time.Duration(w.HeartbeatIntervalSeconds) * time.Second
 }
 
-// Claim asks for the best eligible item, waiting up to wait for one. It returns
-// nil and no error when there is nothing to do.
-func (c *Client) Claim(ctx context.Context, caps Capabilities, wait time.Duration) (*WorkItem, error) {
+// Claim asks for the best eligible item of the given stages, waiting up to wait for
+// one. It returns nil and no error when there is nothing to do.
+func (c *Client) Claim(ctx context.Context, caps Capabilities, stages []string, wait time.Duration) (*WorkItem, error) {
 	if wait > MaxClaimWait {
 		wait = MaxClaimWait
 	}
 	var out struct {
 		WorkItem *WorkItem `json:"work_item"`
 	}
-	body := map[string]any{"capabilities": caps, "wait_seconds": wait.Seconds()}
+	body := map[string]any{"capabilities": caps, "stages": stages, "wait_seconds": wait.Seconds()}
 	if _, err := c.post(ctx, "/internal/v1/work_items/claim", body, &out); err != nil {
 		return nil, err
 	}

@@ -14,6 +14,7 @@ const (
 	SourceTooLarge    = "source_too_large"
 	InvalidMedia      = "invalid_media"
 	EncodeFailed      = "encode_failed"
+	TranscribeFailed  = "transcribe_failed"
 	UploadFailed      = "upload_failed"
 	DiskPressure      = "disk_pressure"
 	StageTimeout      = "stage_timeout"

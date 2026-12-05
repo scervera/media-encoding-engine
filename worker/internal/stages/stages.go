@@ -1,6 +1,6 @@
 // Package stages runs work items: fetch (download and probe the source), encode
-// (one rung to CMAF HLS, uploading segments as ffmpeg writes them) and assets
-// (poster and thumbnail sprite).
+// (one rung to CMAF HLS, uploading segments as ffmpeg writes them), assets (poster
+// and thumbnail sprite), audio (the listening copy) and transcribe.
 package stages
 
 import (
@@ -19,6 +19,7 @@ import (
 	"github.com/scervera/media-encoding-engine/worker/internal/protocol"
 	"github.com/scervera/media-encoding-engine/worker/internal/source"
 	"github.com/scervera/media-encoding-engine/worker/internal/storage"
+	"github.com/scervera/media-encoding-engine/worker/internal/transcribe"
 )
 
 // Runner executes stages. One Runner is shared by all of the agent's slots.
@@ -32,6 +33,8 @@ type Runner struct {
 	// VideoToolbox encodes in hardware. The host must have passed the check in
 	// media.Tools.HasVideoToolbox.
 	VideoToolbox bool
+	// Transcription is nil on a host without Whisper.
+	Transcription *transcribe.Engine
 	// UploadConcurrency is how many segment uploads run at once per encode.
 	UploadConcurrency int
 	// PollInterval is how often the encode stage looks for finished segments.
@@ -49,6 +52,10 @@ func (r *Runner) Run(ctx context.Context, item *protocol.WorkItem, report func(f
 		return r.encode(ctx, item, report)
 	case "assets":
 		return r.assets(ctx, item, report)
+	case "audio":
+		return r.audio(ctx, item, report)
+	case "transcribe":
+		return r.transcribe(ctx, item, report)
 	default:
 		return nil, failure.Permanent(failure.UnsupportedStage, "this worker does not run %q items", item.Stage)
 	}

@@ -19,7 +19,7 @@ RSpec.describe "Worker protocol: work items", type: :request do
       lease_token: { type: :string },
       lease_expires_at: { type: :string, format: "date-time" },
       heartbeat_interval_seconds: { type: :integer },
-      payload: { type: :object, description: "Stage input. Includes the presigned source_url for fetch and encode." }
+      payload: { type: :object, description: "Stage input. Includes the presigned source_url for the stages that read the source." }
     }
   }
 
@@ -31,7 +31,7 @@ RSpec.describe "Worker protocol: work items", type: :request do
       produces "application/json"
       parameter name: :body, in: :body, schema: {
         type: :object,
-        properties: { capabilities: { type: :object }, wait_seconds: { type: :number, maximum: 25 } }
+        properties: { capabilities: { type: :object }, stages: { type: :array, items: { type: :string, enum: WorkItem::STAGES } }, wait_seconds: { type: :number, maximum: 25 } }
       }
       let(:body) { { capabilities: { cores: 4 }, wait_seconds: 0 } }
 

@@ -8,6 +8,7 @@
       "type": "object",
       "properties": {
         "capabilities": { "$ref": "#/$defs/Capabilities" },
+        "stages": { "type": "array", "items": { "type": "string" }, "description": "Only hand out items of these stages. Without it, any stage." },
         "wait_seconds": { "type": "number", "minimum": 0, "maximum": 25, "default": 25 }
       }
     },
@@ -38,14 +39,14 @@
       "required": ["id", "stage", "attempt", "lease_token", "lease_expires_at", "heartbeat_interval_seconds", "payload"],
       "properties": {
         "id": { "type": "integer" },
-        "stage": { "enum": ["fetch", "encode", "assets"], "description": "Stages a v1 worker runs. Later milestones add audio, transcribe, frame." },
+        "stage": { "enum": ["fetch", "encode", "assets", "audio", "transcribe"], "description": "Stages a v1 worker runs. A later milestone adds frame." },
         "rung": { "type": ["string", "null"] },
         "attempt": { "type": "integer", "minimum": 1 },
         "max_attempts": { "type": "integer" },
         "lease_token": { "type": "string" },
         "lease_expires_at": { "type": "string", "format": "date-time" },
         "heartbeat_interval_seconds": { "type": "integer" },
-        "payload": { "oneOf": [{ "$ref": "#/$defs/FetchPayload" }, { "$ref": "#/$defs/EncodePayload" }, { "$ref": "#/$defs/AssetsPayload" }] }
+        "payload": { "oneOf": [{ "$ref": "#/$defs/FetchPayload" }, { "$ref": "#/$defs/EncodePayload" }, { "$ref": "#/$defs/AssetsPayload" }, { "$ref": "#/$defs/AudioPayload" }, { "$ref": "#/$defs/TranscribePayload" }] }
       }
     },
     "CommonPayload": {
@@ -56,7 +57,7 @@
         "video_id": { "type": "string", "pattern": "^vid_" },
         "tenant_id": { "type": "string", "pattern": "^ten_" },
         "timeout_seconds": { "type": "integer", "description": "The worker abandons the stage after this and fails it with stage_timeout." },
-        "source_url": { "type": "string", "description": "Presigned GET URL. Present on fetch, encode and assets. Secret: never log it." }
+        "source_url": { "type": "string", "description": "Presigned GET URL. Present on every stage that reads the source. Secret: never log it." }
       }
     },
     "FetchPayload": {
@@ -124,6 +125,25 @@
         "source": { "type": "object" }
       }
     },
+    "AudioPayload": {
+      "allOf": [{ "$ref": "#/$defs/CommonPayload" }],
+      "required": ["output_prefix", "source"],
+      "properties": {
+        "output_prefix": { "type": "string", "description": "The run's bucket prefix. The worker adds audio/audio.m4a." },
+        "source": { "type": "object" }
+      }
+    },
+    "TranscribePayload": {
+      "allOf": [{ "$ref": "#/$defs/CommonPayload" }],
+      "required": ["output_prefix", "source", "language"],
+      "properties": {
+        "output_prefix": { "type": "string", "description": "The run's bucket prefix. The worker adds transcript/transcript.json and transcript/transcript.vtt." },
+        "source": { "type": "object" },
+        "language": { "type": "string", "description": "A code such as en, or auto." },
+        "prompt": { "type": "string", "description": "Names and terms likely to appear." },
+        "word_timestamps": { "type": "boolean" }
+      }
+    },
     "HeartbeatRequest": {
       "type": "object",
       "required": ["lease_token"],
@@ -134,7 +154,7 @@
       "required": ["lease_token", "result"],
       "properties": {
         "lease_token": { "type": "string" },
-        "result": { "oneOf": [{ "$ref": "#/$defs/FetchResult" }, { "$ref": "#/$defs/EncodeResult" }, { "$ref": "#/$defs/AssetsResult" }] }
+        "result": { "oneOf": [{ "$ref": "#/$defs/FetchResult" }, { "$ref": "#/$defs/EncodeResult" }, { "$ref": "#/$defs/AssetsResult" }, { "$ref": "#/$defs/TranscribeResult" }] }
       }
     },
     "FetchResult": {
@@ -172,8 +192,22 @@
         "metrics": { "type": "object", "description": "encode_seconds, speed_ratio, encoder, source_cached, loudnorm; skipped: true when an earlier attempt had already published the rung." }
       }
     },
+    "TranscribeResult": {
+      "type": "object",
+      "required": ["assets", "transcript"],
+      "properties": {
+        "assets": { "$ref": "#/$defs/AssetsResult/properties/assets" },
+        "transcript": {
+          "type": "object",
+          "required": ["language", "model", "duration_seconds"],
+          "properties": { "language": { "type": "string" }, "model": { "type": "string" }, "duration_seconds": { "type": "number" } }
+        },
+        "metrics": { "type": "object", "description": "transcribe_seconds, speed_ratio, segments, longest_repeat (identical segments in a row; 4 or more suggests Whisper looped)." }
+      }
+    },
     "AssetsResult": {
       "type": "object",
+      "description": "Also the result of audio.",
       "required": ["assets"],
       "properties": {
         "assets": {
@@ -182,7 +216,7 @@
             "type": "object",
             "required": ["kind", "path", "bytes"],
             "properties": {
-              "kind": { "enum": ["poster", "sprite", "sprite_vtt"] },
+              "kind": { "enum": ["poster", "sprite", "sprite_vtt", "audio", "transcript_json", "transcript_vtt"] },
               "path": { "type": "string", "description": "Below the run prefix." },
               "bytes": { "type": "integer" },
               "metadata": { "type": "object" }
@@ -198,7 +232,7 @@
       "properties": {
         "lease_token": { "type": "string" },
         "error_code": {
-          "enum": ["source_unreachable", "source_expired", "source_too_large", "invalid_media", "encode_failed",
+          "enum": ["source_unreachable", "source_expired", "source_too_large", "invalid_media", "encode_failed", "transcribe_failed",
                    "upload_failed", "disk_pressure", "stage_timeout", "worker_shutdown", "unsupported_stage"]
         },
         "message": { "type": "string", "maxLength": 2000, "description": "Must not contain the source URL." },

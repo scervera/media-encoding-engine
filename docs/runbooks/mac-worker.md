@@ -5,7 +5,7 @@ Metal are not reachable from Docker. The agent only makes outbound HTTPS calls.
 
 ## Install or upgrade
 
-On any Apple silicon Mac with the Xcode command line tools, Go and pkg-config:
+On any Apple silicon Mac with the Xcode command line tools, Go, cmake and pkg-config:
 
 ```sh
 worker/launchd/package.sh v0.2.0 /tmp/release      # prints the tarball's SHA-256
@@ -31,7 +31,7 @@ To roll back, run the installer with the previous tarball and its checksum.
 
 | Path under `/usr/local/media-engine` | What |
 | --- | --- |
-| `current` → `releases/<version>` | `worker-agent`, `ffmpeg`, `ffprobe` (owned by root) |
+| `current` → `releases/<version>` | `worker-agent`, `ffmpeg`, `ffprobe`, whisper.cpp and its models (owned by root) |
 | `worker.env` | Settings and secrets, readable by root and `_mediaengine` |
 | `log/worker.log` | JSON log, rotated at 50 MB, five old files kept |
 | `log/launchd.log` | Startup errors and crashes only |

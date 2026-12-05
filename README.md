@@ -8,17 +8,19 @@ transcript, with outputs on Cloudflare R2. It replaces Cloudflare Stream.
 - Cloudflare Stream usage it must stay compatible with: [`docs/stream-inventory.md`](docs/stream-inventory.md)
 - API description (generated): [`docs/openapi.json`](docs/openapi.json), also served at `/v1/openapi.json`
 - Worker protocol messages and stage contracts: [`docs/worker-protocol.schema.json`](docs/worker-protocol.schema.json)
+- Transcript format: [`docs/transcript.schema.json`](docs/transcript.schema.json)
 - Build decisions that refine the spec: [`docs/decisions/`](docs/decisions/README.md)
 
 ## Status
 
-M3 is built: `POST /v1/videos` with a presigned source URL runs fetch, probe, the full
+M4 is built: `POST /v1/videos` with a presigned source URL runs fetch, probe, the full
 ladder as CMAF HLS, a poster and a thumbnail sprite. The video is `playable` after its
 first rung and `ready` after the last. Audio-only sources work too, and a source that
 already matches a rung can be copied instead of encoded (tenant flag `remux_fast_path`).
-M2 adds the Mac worker with hardware encoding, built and tested on a MacBook Pro;
-its install on the Mac Studio is still to do. Audio files, transcripts, webhooks,
-playback delivery and the Stream compatibility layer follow in M4–M8
+On request it also writes a transcript with captions and a listening copy of the audio.
+The Mac worker encodes and transcribes in hardware, built and tested on a MacBook Pro;
+its install on the Mac Studio is still to do. Playback delivery, webhooks and the Stream
+compatibility layer follow in M5–M8
 ([plan](docs/implementation-plan.md)).
 
 ## Layout
@@ -49,7 +51,7 @@ scripts/pipeline-test.sh                 # a fixture through fetch, encode and p
 (`iglesium-app-sources-dev`), creates a video from a presigned URL, waits for
 its run to finish, then checks the stage timeline, object headers, the playlists and
 that ffprobe plays the master playlist. It also checks an audio-only source, a source
-copied into its rung, and that a corrupt source fails with `invalid_media`. For real
+copied into its rung, transcripts of speech and silence, and that a corrupt source fails with `invalid_media`. For real
 browsers, see [`docs/runbooks/playback-check.md`](docs/runbooks/playback-check.md).
 
 Try it by hand:

@@ -87,13 +87,13 @@ func TestClaimReturnsItemOrNil(t *testing.T) {
 	defer srv.Close()
 	c := NewClient(srv.URL, "t", "test", srv.Client())
 
-	item, err := c.Claim(context.Background(), Capabilities{}, time.Minute)
+	item, err := c.Claim(context.Background(), Capabilities{}, []string{"encode"}, time.Minute)
 	if err != nil || item == nil || item.ID != 7 || item.Rung != "360p" || item.LeaseToken != "lt" ||
 		item.HeartbeatInterval() != 30*time.Second || string(item.Payload) != `{"run_id":"run_1"}` {
 		t.Fatalf("unexpected claim: %+v, %v", item, err)
 	}
 	empty = true
-	item, err = c.Claim(context.Background(), Capabilities{}, time.Minute)
+	item, err = c.Claim(context.Background(), Capabilities{}, []string{"encode"}, time.Minute)
 	if err != nil || item != nil {
 		t.Fatalf("204 should mean no item: %+v, %v", item, err)
 	}

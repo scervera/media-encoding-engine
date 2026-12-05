@@ -6,6 +6,7 @@ module Pipeline
   #   fetch  (worker) downloads the source and probes it; the API then builds the plan
   #   encode (worker) one per rung; uploads segments as written, the rung playlist last
   #   assets (worker) poster and thumbnail sprite
+  #   audio, transcribe (worker) listening copy and transcript, when requested
   #   publish (control job) writes the master playlist; first rung => playable, all => ready
   #   finalize (control job) closes the run once nothing is left to do
   class Coordinator
@@ -21,13 +22,15 @@ module Pipeline
     STAGE_POLICY = {
       "fetch" => { max_attempts: 4, priority: 5 },
       "encode" => { max_attempts: 3, priority: 20 },
-      "assets" => { max_attempts: 3, priority: 30 }
+      "assets" => { max_attempts: 3, priority: 30 },
+      "audio" => { max_attempts: 3, priority: 30 },
+      "transcribe" => { max_attempts: 3, priority: 30 }
     }.freeze
     # Copying a rung takes seconds, so it goes before even the first encoded one.
     REMUX_PRIORITY = 9
     FIRST_RUNG_PRIORITY = 10
     # A video plays without these, so their failure does not fail the run.
-    OPTIONAL_STAGES = %w[assets].freeze
+    OPTIONAL_STAGES = %w[assets audio transcribe].freeze
 
     # A failed run with one of these codes resumes after PATCH with a fresh source URL.
     RESUMABLE_ERRORS = %w[source_expired source_unreachable].freeze
@@ -39,7 +42,7 @@ module Pipeline
         ProcessingRun.transaction do
           run = video.processing_runs.create!(
             tenant: video.tenant, kind: kind, status: "running", started_at: Time.current,
-            features: features
+            features: features, transcript_status: features["transcript"] ? "pending" : "not_requested"
           )
           video.update!(current_run: run)
           # The worker enforces the size cap while streaming, before the probe.
@@ -52,11 +55,13 @@ module Pipeline
         end
       end
 
-      # Hands the best eligible item to the worker, or returns nil.
-      def claim(worker, capability_names)
+      # Hands the best eligible item to the worker, or returns nil. Workers say which
+      # stages they want; without that, any will do.
+      def claim(worker, capability_names, stages: nil)
         release_unacknowledged!
         WorkItem.transaction do
-          item = WorkItem.claimable
+          claimable = stages ? WorkItem.claimable.where(stage: stages) : WorkItem.claimable
+          item = claimable
             .where("requires <@ ?::jsonb", capability_names.to_json)
             .order(:priority, :id)
             .lock("FOR UPDATE SKIP LOCKED")
@@ -68,6 +73,7 @@ module Pipeline
             lease_expires_at: ACK_WINDOW.from_now, acknowledged_at: nil, attempts: item.attempts + 1
           )
           stage_run_for(item).update!(status: "running", attempts: item.attempts, started_at: Time.current, error: nil)
+          item.run.update!(transcript_status: "running") if item.stage == "transcribe"
           item
         end
       end
@@ -148,6 +154,7 @@ module Pipeline
           return if run.status == "failed"
 
           run.update!(status: "failed", error_code: error_code, finished_at: Time.current)
+          run.update!(transcript_status: "failed") if run.transcript_status.in?(%w[pending running])
           run.work_items.where(status: %w[blocked available leased]).update_all(status: "canceled", updated_at: Time.current)
           video = run.video
           if video.current_run_id == run.id && video.can_transition_to?("failed")
@@ -169,6 +176,7 @@ module Pipeline
                          available_at: nil, lease_owner: nil, lease_token: nil, last_error_code: nil, last_error: nil)
           end
           run.update!(status: "running", error_code: nil, finished_at: nil)
+          run.update!(transcript_status: "pending") if run.transcript_status == "failed"
           video.transition_to!(:processing, error_code: nil)
         end
         true
@@ -208,6 +216,7 @@ module Pipeline
         else
           item.update!(attributes.merge(status: "failed"))
           stage_run_for(item).update!(status: "failed", finished_at: Time.current, error: "#{error_code}: #{message}".truncate(2000))
+          Stages.transcript_failed(item.run, error_code) if item.stage == "transcribe"
           if OPTIONAL_STAGES.include?(item.stage)
             FinalizeRunJob.perform_later(item.run_id)
           else

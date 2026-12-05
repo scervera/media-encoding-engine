@@ -64,6 +64,8 @@ ff -f lavfi -i "color=c=black:size=640x360:rate=24:duration=60" -f lavfi -i "anu
 head -c 4096 "$OUT/h264_1080p.mp4" > "$OUT/corrupt.mp4"
 head -c 65536 /dev/urandom >> "$OUT/corrupt.mp4"
 
+# speech.m4a is not synthetic: 20 s of a NASA speech (public domain), kept as it is.
+
 for file in "$OUT"/*.mp4 "$OUT"/*.m4a; do
   name=$(basename "${file%.*}")
   ffprobe -v error -print_format json -show_format -show_streams "$file" > "$PROBES/$name.json" 2>/dev/null || rm -f "$PROBES/$name.json"

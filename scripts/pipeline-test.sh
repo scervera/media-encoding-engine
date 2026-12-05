@@ -9,7 +9,8 @@
 #   4. check the status timeline, playlists, headers, segment alignment, and that
 #      ffprobe reads the output
 #   5. an audio-only source, and a source copied into its rung (remux_fast_path)
-#   6. a corrupt source fails with invalid_media
+#   6. transcripts of speech and of silence, and the audio artifact
+#   7. a corrupt source fails with invalid_media
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -132,8 +133,8 @@ echo "$probe" | grep -q "codec_name=aac|sample_rate=48000|channels=2" || fail "f
 echo "ok: master playlist plays in ffprobe ($(echo "$probe" | grep -o 'duration=[0-9.]*' | head -1))"
 
 # 5. Audio only, then a 720p source whose video is copied instead of encoded.
-create() {
-  curl -fsS "${auth[@]}" -H "Content-Type: application/json" "$API/v1/videos" -d "{\"source_url\": \"$(presign "$1")\"}" | json "d['id']"
+create() { # fixture [extra JSON fields]
+  curl -fsS "${auth[@]}" -H "Content-Type: application/json" "$API/v1/videos" -d "{\"source_url\": \"$(presign "$1")\"${2:-}}" | json "d['id']"
 }
 wait_for "$(create audio_only.m4a)"
 [ "$(echo "$video" | json "d['kind'] + ' ' + d['status'] + ' ' + d['renditions'][0]['codecs']")" = "audio ready mp4a.40.2" ] \
@@ -147,7 +148,30 @@ encoders=$(echo "$video" | json "' '.join(sorted(s['rung'] + ':' + s['metrics'][
 [ "$encoders" = "360p:libx264 480p:libx264 720p:copy" ] || fail "remux: $encoders"
 echo "ok: matching source copied into its rung ($encoders)"
 
-# 6. A corrupt source fails cleanly.
+# 6. Transcription, which needs no more than the source's sound.
+transcript=', "features": {"audio_artifact": true, "thumbnails": false, "transcript": {"language": "auto", "word_timestamps": true}}'
+read_outputs() { # video id, path below the run prefix
+  rails runner "
+    run = Video.find_by!(public_id: '$1').current_run
+    storage = MediaEngine::Storage.default
+    print storage.client.get_object(bucket: storage.bucket, key: run.output_prefix + '$2').body.read"
+}
+speech=$(create speech.m4a "$transcript")
+wait_for "$speech"
+[ "$(echo "$video" | json "d['run']['transcript_status']")" = succeeded ] || fail "transcript: $video"
+read_outputs "$speech" transcript/transcript.json > "$out/transcript.json"
+json "d['schema_version'] == 1 and d['language'] == 'en' and 'Columbia' in str(d['segments']) and len(d['segments'][0]['words']) > 1" \
+  < "$out/transcript.json" | grep -q True || fail "transcript.json: $(cat "$out/transcript.json")"
+read_outputs "$speech" transcript/transcript.vtt | head -1 | grep -qx WEBVTT || fail "transcript.vtt"
+[ "$(read_outputs "$speech" audio/audio.m4a | wc -c)" -gt 10000 ] || fail "no audio.m4a"
+echo "ok: speech transcribed ($(echo "$video" | json "[s['metrics']['speed_ratio'] for s in d['run']['stages'] if s['stage'] == 'transcribe'][0]")x real time)"
+
+silence=$(create silence_60s.mp4 "$transcript")
+wait_for "$silence"
+[ "$(read_outputs "$silence" transcript/transcript.json | json "d['segments']")" = "[]" ] || fail "text invented for silence"
+echo "ok: silence gives an empty transcript"
+
+# 7. A corrupt source fails cleanly.
 bad_url=$(presign corrupt.mp4)
 bad=$(curl -fsS "${auth[@]}" -H "Content-Type: application/json" "$API/v1/videos" -d "{\"source_url\": \"$bad_url\"}" | json "d['id']")
 for _ in $(seq 1 60); do

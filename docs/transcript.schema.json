@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://media.iglesium.com/schemas/transcript/v1.json",
+  "title": "transcript.json, version 1",
+  "description": "Machine transcript of a run, at transcript/transcript.json below the run prefix. Times are seconds from the start of the video.",
+  "type": "object",
+  "required": ["schema_version", "language", "duration", "model", "engine_version", "segments"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "language": { "type": "string", "description": "Language code. 'und' when there was no speech to detect it from." },
+    "duration": { "type": "number", "minimum": 0 },
+    "model": { "type": "string", "examples": ["large-v3-turbo-q5_0"], "description": "'none' when there was no speech." },
+    "engine_version": { "type": "string", "examples": ["whisper.cpp@1.9.6"], "description": "'none' when there was no speech." },
+    "segments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "start", "end", "text"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "integer", "minimum": 0 },
+          "start": { "type": "number", "minimum": 0 },
+          "end": { "type": "number", "minimum": 0 },
+          "text": { "type": "string", "minLength": 1 },
+          "words": {
+            "type": "array",
+            "description": "Only when the request set word_timestamps: true.",
+            "items": {
+              "type": "object",
+              "required": ["w", "start", "end"],
+              "additionalProperties": false,
+              "properties": { "w": { "type": "string" }, "start": { "type": "number" }, "end": { "type": "number" } }
+            }
+          }
+        }
+      }
+    }
+  }
+}

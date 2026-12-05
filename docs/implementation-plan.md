@@ -150,6 +150,8 @@ Each milestone is a thin vertical slice that ends in a demonstrable state. Miles
 
 **Exit:** acceptance criterion 4.
 
+**Built.** See decision 0008 and the [benchmark](benchmarks/2026-12-04-m4-pro-transcribe.md): 45 minutes of speech in about 2 minutes on an M4 Pro, and 2.4 while encoding. Left for the Mac Studio: re-run it with real sermon footage. Transcript events are queued; M6 delivers them.
+
 ### M5: Delivery, tokens, frames and analytics
 
 - `infra/`:

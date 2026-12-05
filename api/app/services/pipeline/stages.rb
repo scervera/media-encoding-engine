@@ -7,7 +7,8 @@ module Pipeline
       case item.stage
       when "fetch" then fetched(item, result)
       when "encode" then encoded(item, result)
-      when "assets" then assets_written(item, result)
+      when "assets", "audio" then assets_written(item, result)
+      when "transcribe" then transcribed(item, result)
       end
     end
 
@@ -58,6 +59,7 @@ module Pipeline
           }.compact
         )
       end
+      create_audio_items(run, media, source)
       return unless media.kind == "video" && run.features["thumbnails"]
 
       Coordinator.create_item!(run, "assets", payload: {
@@ -66,13 +68,39 @@ module Pipeline
       })
     end
 
+    # The listening copy and the transcript, when requested.
+    def create_audio_items(run, media, source)
+      common = { "output_prefix" => run.output_prefix, "source" => source }
+      if run.features["audio_artifact"] && media.has_audio?
+        Coordinator.create_item!(run, "audio", payload: common.merge("timeout_seconds" => 10.minutes.to_i))
+      end
+      return unless (transcript = run.features["transcript"])
+      return transcript_failed(run, "no_audio") unless media.has_audio?
+
+      Coordinator.create_item!(run, "transcribe", payload: common.merge(transcript).merge(
+        "timeout_seconds" => [ 15.minutes.to_i, (2 * media.duration).ceil ].max
+      ))
+    end
+
+    def transcribed(item, result)
+      item.run.update!(transcript_status: "succeeded")
+      assets_written(item, result)
+      Webhooks::Emit.call("video.transcript.ready", item.run, result.fetch("transcript").slice("language", "model", "duration_seconds"))
+    end
+
+    # The video is unaffected.
+    def transcript_failed(run, error_code)
+      run.update!(transcript_status: "failed")
+      Webhooks::Emit.call("video.transcript.failed", run, "error_code" => error_code)
+    end
+
     def encode_priority(rung)
       return Coordinator::REMUX_PRIORITY if rung["remux"]
 
       Coordinator::FIRST_RUNG_PRIORITY if rung["first"]
     end
 
-    # Poster and sprite are uploaded: record them.
+    # Files are uploaded: record them.
     def assets_written(item, result)
       run = item.run
       Array(result["assets"]).each do |asset|

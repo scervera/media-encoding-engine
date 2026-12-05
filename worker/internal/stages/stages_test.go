@@ -22,6 +22,7 @@ import (
 	"github.com/scervera/media-encoding-engine/worker/internal/protocol"
 	"github.com/scervera/media-encoding-engine/worker/internal/source"
 	"github.com/scervera/media-encoding-engine/worker/internal/storage"
+	"github.com/scervera/media-encoding-engine/worker/internal/transcribe"
 )
 
 // memStore records uploads in order.
@@ -564,4 +565,69 @@ func TestUnknownStage(t *testing.T) {
 	if !strings.Contains(fmt.Sprint(err), failure.UnsupportedStage) {
 		t.Fatalf("got %v", err)
 	}
+}
+
+func TestAudioStages(t *testing.T) {
+	requireFFmpeg(t)
+	srv, store := fixtureServer(t), newMemStore()
+	r := newRunner(t, store)
+	payload := map[string]any{
+		"run_id": "run_audio", "source_url": srv.URL + "/speech.m4a", "output_prefix": "p/", "language": "auto", "prompt": "Columbia",
+	}
+	if _, err := r.Run(context.Background(), workItem(t, 1, "audio", payload), func(float64) {}); err != nil {
+		t.Fatal(err)
+	}
+	m4a := filepath.Join(t.TempDir(), "audio.m4a")
+	if err := os.WriteFile(m4a, store.objects["p/audio/audio.m4a"], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	probe, err := r.Tools.Probe(context.Background(), m4a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"codec_name": "aac"`, `"profile": "LC"`, `"sample_rate": "48000"`, `"channels": 2`} {
+		if !strings.Contains(string(probe), want) {
+			t.Errorf("audio.m4a lacks %s: %s", want, probe)
+		}
+	}
+
+	// A worker without Whisper refuses the item.
+	if _, err := r.Run(context.Background(), workItem(t, 2, "transcribe", payload), func(float64) {}); err == nil {
+		t.Error("transcribed without Whisper")
+	}
+	// The transcriber gets plain 16 kHz mono audio; words stay out unless asked for.
+	detector := filepath.Join(t.TempDir(), "detector")
+	script := "#!/bin/sh\necho 'Detected 1 speech segments:'\necho 'Speech segment 0: start = 100.00, end = 1500.00'\n"
+	if err := os.WriteFile(detector, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.Transcription = &transcribe.Engine{Detector: transcribe.Detector{Path: detector}, Transcriber: fakeTranscriber{t}}
+	for _, words := range []bool{false, true} {
+		payload["word_timestamps"] = words
+		if _, err := r.Run(context.Background(), workItem(t, 3, "transcribe", payload), func(float64) {}); err != nil {
+			t.Fatal(err)
+		}
+		transcript := string(store.objects["p/transcript/transcript.json"])
+		if !strings.Contains(transcript, `"schema_version":1,"language":"en"`) || strings.Contains(transcript, `"words"`) != words {
+			t.Errorf("word_timestamps %v: %s", words, transcript)
+		}
+	}
+	if vtt := string(store.objects["p/transcript/transcript.vtt"]); vtt != "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nColumbia\n" {
+		t.Errorf("vtt: %q", vtt)
+	}
+}
+
+type fakeTranscriber struct{ t *testing.T }
+
+func (f fakeTranscriber) Transcribe(_ context.Context, chunks []transcribe.Chunk, opts transcribe.Options, _ func(float64)) (transcribe.Output, error) {
+	info, err := os.Stat(chunks[0].Path)
+	if err != nil || len(chunks) != 1 || opts.Prompt != "Columbia" {
+		f.t.Errorf("chunks %v, options %+v: %v", chunks, opts, err)
+	}
+	if want := int64(14.6*transcribe.SampleRate)*2 + 44; info.Size() < want-4 || info.Size() > want+4 {
+		f.t.Errorf("chunk is %d bytes, want about %d", info.Size(), want)
+	}
+	return transcribe.Output{Language: "en", Segments: []transcribe.Segment{
+		{Start: 1, End: 2, Text: "Columbia", Words: []transcribe.Word{{W: "Columbia", Start: 1, End: 2}}},
+	}}, nil
 }

@@ -43,9 +43,11 @@ version=$(tar -xzOf "$tarball" VERSION)
 release=$root/releases/$version
 rm -rf "$release.new"
 install -d -o root -g wheel -m 0755 "$release.new"
-tar -xzf "$tarball" -C "$release.new" VERSION worker-agent ffmpeg ffprobe
+tar -xzf "$tarball" -C "$release.new" VERSION worker-agent ffmpeg ffprobe \
+  whisper-cli whisper-vad-speech-segments ggml-large-v3-turbo-q5_0.bin ggml-silero-v5.1.2.bin
 chown -R root:wheel "$release.new"
-chmod 0755 "$release.new"/{worker-agent,ffmpeg,ffprobe}
+chmod 0755 "$release.new"/{worker-agent,ffmpeg,ffprobe,whisper-cli,whisper-vad-speech-segments}
+chmod 0644 "$release.new"/*.bin
 
 install -o root -g wheel -m 0755 "$here/run-worker.sh" "$root/run-worker.sh"
 install -o root -g wheel -m 0644 "$here/pf.conf" "$root/pf.conf"
@@ -68,7 +70,8 @@ launchctl bootstrap system "/Library/LaunchDaemons/$label-firewall.plist"
 # Hardware encoding must work for this user, not just for you. The agent repeats
 # the check under launchd and logs "videotoolbox" when it starts.
 capabilities=$(sudo -u "$user" env FFMPEG_PATH="$root/current/ffmpeg" FFPROBE_PATH="$root/current/ffprobe" \
-  SCRATCH_DIR="$root/scratch" "$root/current/worker-agent" -capabilities)
+  WHISPER_CPP_PATH="$root/current/whisper-cli" WHISPER_MODEL="$root/current/ggml-large-v3-turbo-q5_0.bin" \
+  WHISPER_VAD_MODEL="$root/current/ggml-silero-v5.1.2.bin" SCRATCH_DIR="$root/scratch" "$root/current/worker-agent" -capabilities)
 echo "$capabilities"
 grep -q '"videotoolbox":true' <<<"$capabilities" ||
   echo "WARNING: no hardware encoder for $user; this worker will encode in software" >&2

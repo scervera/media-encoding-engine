@@ -22,8 +22,11 @@ module Videos
       }
       if requested.key?("transcript") && requested["transcript"]
         transcript = requested["transcript"].is_a?(Hash) ? requested["transcript"] : {}
+        language = transcript.fetch("language", "auto").to_s
+        raise invalid("features.transcript.language must be auto or a code such as en") unless language.match?(/\A(auto|[a-z]{2,3})\z/)
+
         features["transcript"] = {
-          "language" => transcript.fetch("language", "auto").to_s,
+          "language" => language,
           "prompt" => transcript["prompt"].to_s.truncate(1000).presence,
           "word_timestamps" => transcript["word_timestamps"] == true
         }.compact

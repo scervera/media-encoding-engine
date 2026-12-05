@@ -36,7 +36,7 @@ func (f *fakeClient) Ping(context.Context, protocol.Capabilities) (protocol.Ping
 	return protocol.PingResponse{Worker: "wkr_1"}, f.pingErr
 }
 
-func (f *fakeClient) Claim(ctx context.Context, _ protocol.Capabilities, _ time.Duration) (*protocol.WorkItem, error) {
+func (f *fakeClient) Claim(ctx context.Context, _ protocol.Capabilities, _ []string, _ time.Duration) (*protocol.WorkItem, error) {
 	f.mu.Lock()
 	if f.claimErr != nil {
 		f.mu.Unlock()
@@ -128,7 +128,7 @@ func runUntil(t *testing.T, r *Runner, client *fakeClient, done func([]call) boo
 
 func newRunner(client *fakeClient, exec Executor) *Runner {
 	return &Runner{
-		Client: client, Executor: exec, Slots: 1, ClaimWait: time.Millisecond,
+		Client: client, Executor: exec, Lanes: []Lane{{Slots: 1}}, ClaimWait: time.Millisecond,
 		Capabilities: func() protocol.Capabilities { return protocol.Capabilities{} },
 		Log:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}

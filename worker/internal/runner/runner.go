@@ -19,7 +19,7 @@ import (
 // Client is the part of the protocol client the runner needs.
 type Client interface {
 	Ping(ctx context.Context, caps protocol.Capabilities) (protocol.PingResponse, error)
-	Claim(ctx context.Context, caps protocol.Capabilities, wait time.Duration) (*protocol.WorkItem, error)
+	Claim(ctx context.Context, caps protocol.Capabilities, stages []string, wait time.Duration) (*protocol.WorkItem, error)
 	Heartbeat(ctx context.Context, item *protocol.WorkItem, progress float64) error
 	Complete(ctx context.Context, item *protocol.WorkItem, result any) error
 	Fail(ctx context.Context, item *protocol.WorkItem, code, message string, retryable bool) error
@@ -30,6 +30,12 @@ type Executor interface {
 	Run(ctx context.Context, item *protocol.WorkItem, report func(float64)) (any, error)
 }
 
+// Lane is a number of slots that take items of certain stages.
+type Lane struct {
+	Slots  int
+	Stages []string
+}
+
 // Runner drives the agent until its context is canceled.
 type Runner struct {
 	Client   Client
@@ -37,8 +43,8 @@ type Runner struct {
 	// Capabilities is called for every check-in and claim, so values such as free
 	// disk stay current.
 	Capabilities func() protocol.Capabilities
-	// Slots is how many items run at once (MAX_CONCURRENT_ENCODES).
-	Slots int
+	// Lanes run side by side, so a long item of one kind does not hold up another.
+	Lanes []Lane
 	// ClaimWait is how long each claim long-polls.
 	ClaimWait time.Duration
 	// Timeout returns an item's time limit.
@@ -51,24 +57,27 @@ type Runner struct {
 // ErrRejected means the engine refused the worker (bad token or protocol version).
 var ErrRejected = errors.New("engine rejected the worker")
 
-// Run checks in with the engine, then runs Slots claim loops until ctx is
+// Run checks in with the engine, then runs a claim loop per slot until ctx is
 // canceled. In-flight items are given back as retryable failures on shutdown.
 func (r *Runner) Run(ctx context.Context) error {
 	if err := r.checkIn(ctx); err != nil {
 		return err
 	}
-	slots := max(r.Slots, 1)
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	var wg sync.WaitGroup
-	for slot := range slots {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := r.loop(ctx, slot); err != nil {
-				cancel(err)
-			}
-		}()
+	slot := 0
+	for _, lane := range r.Lanes {
+		for range lane.Slots {
+			wg.Add(1)
+			go func(slot int) {
+				defer wg.Done()
+				if err := r.loop(ctx, slot, lane.Stages); err != nil {
+					cancel(err)
+				}
+			}(slot)
+			slot++
+		}
 	}
 	wg.Wait()
 	if cause := context.Cause(ctx); errors.Is(cause, ErrRejected) {
@@ -101,11 +110,11 @@ func (r *Runner) checkIn(ctx context.Context) error {
 	}
 }
 
-func (r *Runner) loop(ctx context.Context, slot int) error {
+func (r *Runner) loop(ctx context.Context, slot int, stages []string) error {
 	log := r.Log.With("slot", slot)
 	delay := time.Second
 	for ctx.Err() == nil {
-		item, err := r.Client.Claim(ctx, r.Capabilities(), r.claimWait())
+		item, err := r.Client.Claim(ctx, r.Capabilities(), stages, r.claimWait())
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -240,8 +249,11 @@ func classify(err error, item *protocol.WorkItem, agentCtx, workCtx context.Cont
 		return &failure.Error{Code: failure.StageTimeout, Message: "the stage ran past its time limit", Retryable: true}
 	}
 	fallback := failure.EncodeFailed
-	if item.Stage == "fetch" {
+	switch item.Stage {
+	case "fetch":
 		fallback = failure.SourceUnreachable
+	case "transcribe":
+		fallback = failure.TranscribeFailed
 	}
 	return failure.Classify(err, fallback)
 }

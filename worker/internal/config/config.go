@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -22,8 +23,17 @@ type Config struct {
 
 	FFmpegPath  string
 	FFprobePath string
-	// WhisperPath is whisper.cpp's command-line program, used from M4 on.
-	WhisperPath string
+	// WhisperPath and WhisperVADPath are whisper.cpp's whisper-cli and
+	// whisper-vad-speech-segments. The worker transcribes only when WhisperModel is set.
+	WhisperPath     string
+	WhisperVADPath  string
+	WhisperModel    string
+	WhisperVADModel string
+	// HostedWhisperURL, when set, is an OpenAI-compatible API that takes over when a
+	// local transcription fails or is too slow. It receives the audio.
+	HostedWhisperURL    string
+	HostedWhisperAPIKey string
+	HostedWhisperModel  string
 
 	// LogFile, when set, gets the log instead of stdout, rotated by size.
 	LogFile string
@@ -66,6 +76,12 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		FFmpegPath:           valueOr(getenv("FFMPEG_PATH"), "ffmpeg"),
 		FFprobePath:          valueOr(getenv("FFPROBE_PATH"), "ffprobe"),
 		WhisperPath:          valueOr(getenv("WHISPER_CPP_PATH"), "whisper-cli"),
+		WhisperVADPath:       valueOr(getenv("WHISPER_VAD_PATH"), "whisper-vad-speech-segments"),
+		WhisperModel:         getenv("WHISPER_MODEL"),
+		WhisperVADModel:      getenv("WHISPER_VAD_MODEL"),
+		HostedWhisperURL:     getenv("HOSTED_WHISPER_URL"),
+		HostedWhisperAPIKey:  getenv("HOSTED_WHISPER_API_KEY"),
+		HostedWhisperModel:   valueOr(getenv("HOSTED_WHISPER_MODEL"), "whisper-1"),
 		LogFile:              getenv("LOG_FILE"),
 		S3Endpoint:           getenv("S3_ENDPOINT"),
 		S3Region:             valueOr(getenv("S3_REGION"), "auto"),
@@ -88,6 +104,13 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		if value == "" {
 			errs = append(errs, fmt.Errorf("%s is required", name))
 		}
+	}
+
+	if (cfg.WhisperModel == "") != (cfg.WhisperVADModel == "") {
+		errs = append(errs, errors.New("WHISPER_MODEL and WHISPER_VAD_MODEL must be set together"))
+	}
+	if cfg.HostedWhisperURL != "" && (!strings.HasPrefix(cfg.HostedWhisperURL, "https://") || cfg.HostedWhisperAPIKey == "" || cfg.WhisperModel == "") {
+		errs = append(errs, errors.New("HOSTED_WHISPER_URL must be an https URL and needs HOSTED_WHISPER_API_KEY and WHISPER_MODEL"))
 	}
 
 	parseBool := func(name string, into *bool) {

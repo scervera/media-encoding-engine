@@ -15,9 +15,11 @@ module Internal
         Current.worker.update!(capabilities: capabilities) if capabilities.any?
         names = capabilities.select { |_key, value| value.present? && value != false && value != 0 }.keys
 
+        stages = Array(params[:stages]).map(&:to_s).presence
+
         deadline = Time.current + params.fetch(:wait_seconds, MAX_WAIT_SECONDS).to_f.clamp(0, MAX_WAIT_SECONDS)
         loop do
-          item = Pipeline::Coordinator.claim(Current.worker, names)
+          item = Pipeline::Coordinator.claim(Current.worker, names, stages: stages)
           return render(json: { work_item: item_json(item) }) if item
           break if Time.current + POLL_INTERVAL > deadline
 
@@ -65,7 +67,7 @@ module Internal
         payload = item.payload.merge(
           "run_id" => run.public_id, "video_id" => video.public_id, "tenant_id" => run.tenant.public_id
         )
-        payload["source_url"] = video.source_url if item.stage.in?(%w[fetch encode assets])
+        payload["source_url"] = video.source_url if item.stage.in?(%w[fetch encode assets audio transcribe])
         {
           id: item.id,
           stage: item.stage,
