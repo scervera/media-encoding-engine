@@ -37,6 +37,19 @@ x-api-env: &api-env
   EDGE_SECRET: ${EDGE_SECRET:?run scripts/setup.sh}
   CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
   CLOUDFLARE_ANALYTICS_TOKEN: ${CLOUDFLARE_ANALYTICS_TOKEN:-}
+  # Alert email (Ops::Alerts). Without SMTP_ADDRESS, alerts are only logged.
+  ALERT_EMAIL: ${ALERT_EMAIL:-}
+  MAIL_FROM: ${MAIL_FROM:-}
+  SMTP_ADDRESS: ${SMTP_ADDRESS:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_USERNAME: ${SMTP_USERNAME:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  # Nightly database backup (Ops::Backup), off unless BACKUP_ENABLED=true.
+  # Defaults point at Garage's backup bucket with the dev key.
+  BACKUP_ENABLED: ${BACKUP_ENABLED:-false}
+  BACKUP_BUCKET: ${BACKUP_BUCKET:-iglesium-video-engine-backups-dev}
+  BACKUP_ACCESS_KEY_ID: ${BACKUP_ACCESS_KEY_ID:-GK0000000000000000000000de}
+  BACKUP_SECRET_ACCESS_KEY: ${BACKUP_SECRET_ACCESS_KEY:-0000000000000000000000000000000000000000000000000000000000000dev}
 
 services:
   postgres:
