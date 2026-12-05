@@ -30,7 +30,7 @@ module SecretsFile
   module_function
 
   def path
-    ENV.fetch("MEDIA_ENGINE_SECRETS", DEFAULT_PATH)
+    ENV["MEDIA_ENGINE_SECRETS"].to_s.empty? ? DEFAULT_PATH : ENV["MEDIA_ENGINE_SECRETS"]
   end
 
   # Reads, parses and checks the file; returns the values for Kamal.
@@ -54,25 +54,47 @@ module SecretsFile
     values
   end
 
+  # Messages name the line, never its content: it may be part of a key.
   def parse(text)
     values = {}
-    lines = text.lines
+    lines = text.lines.map(&:chomp)
+    number = 0
+    take = lambda do
+      number += 1
+      lines.shift
+    end
     until lines.empty?
-      line = lines.shift.chomp
+      line = take.call
       next if line.strip.empty? || line.lstrip.start_with?("#")
 
       name, value = line.sub(/\A\s*export\s+/, "").split("=", 2)
-      raise Error, "a line in the secrets file has no '=' (#{name.to_s.strip[0, 40]})" if value.nil?
+      raise Error, "line #{number} of the secrets file has no '=' and doesn't continue a value" if value.nil?
 
-      # A quoted value may also span real lines: read on to the closing quote.
+      name = name.strip
       value = value.strip
       quote = value[0]
       if QUOTES.include?(quote)
+        # A quoted value may span real lines: read on to the closing quote.
         closed = ->(v) { v.length > 1 && v.end_with?(quote) }
-        value += "\n" + lines.shift.chomp.rstrip until closed.call(value) || lines.empty?
-        raise Error, "#{name.strip} has no closing #{quote}" unless closed.call(value)
+        value += "\n" + take.call.rstrip until closed.call(value) || lines.empty?
+        raise Error, "#{name} has no closing #{quote}" unless closed.call(value)
+      elsif (label = value[/\A-----BEGIN ([A-Z0-9 ]+)-----/, 1])
+        # 1Password writes a PEM unquoted with its real line breaks: read on to
+        # the last END line of the value (a chain has several blocks).
+        until_end = lambda do
+          value += "\n" + take.call.strip until value.end_with?("-----END #{label}-----") || lines.empty?
+        end
+        until_end.call
+        raise Error, "#{name} has no -----END #{label}----- line. #{repaste_hint}" unless value.end_with?("-----END #{label}-----")
+
+        while (next_label = lines.first.to_s.strip[/\A-----BEGIN ([A-Z0-9 ]+)-----/, 1])
+          label = next_label
+          value += "\n" + take.call.strip
+          until_end.call
+          raise Error, "#{name} has no -----END #{label}----- line. #{repaste_hint}" unless value.end_with?("-----END #{label}-----")
+        end
       end
-      values[name.strip] = unquote(value)
+      values[name] = unquote(value)
     end
     values
   end

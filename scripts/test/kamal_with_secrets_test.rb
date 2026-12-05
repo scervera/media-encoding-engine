@@ -78,6 +78,24 @@ class KamalWithSecretsTest < Minitest::Test
     assert_equal KEY_PEM, values["ORIGIN_PRIVATE_KEY_PEM"]
   end
 
+  def test_unquoted_with_real_line_breaks_as_1password_writes_them
+    chain = CERT_PEM + self.class.certificate(OTHER_KEY).to_pem
+    values = SecretsFile.load(write_secrets(<<~ENV))
+      A=1
+      ORIGIN_CERTIFICATE_PEM=#{chain.strip}
+      ORIGIN_PRIVATE_KEY_PEM=#{KEY_PEM.strip}
+      B=2
+    ENV
+    assert_equal chain, values["ORIGIN_CERTIFICATE_PEM"]
+    assert_equal KEY_PEM, values["ORIGIN_PRIVATE_KEY_PEM"]
+    assert_equal %w[1 2], values.values_at("A", "B")
+  end
+
+  def test_unquoted_pem_without_its_end_line
+    text = "ORIGIN_PRIVATE_KEY_PEM=#{KEY_PEM.lines[0..-2].join.strip}\n"
+    assert_match(/has no -----END PRIVATE KEY----- line/, error_for { SecretsFile.parse(text) })
+  end
+
   def test_body_without_its_original_wrapping
     body = CERT_PEM.lines[1..-2].join.delete("\n")
     values = load_pems("-----BEGIN CERTIFICATE-----#{body}-----END CERTIFICATE-----", one_line(KEY_PEM))
@@ -97,7 +115,7 @@ class KamalWithSecretsTest < Minitest::Test
 
   def test_first_line_only
     message = error_for { load_pems("-----BEGIN CERTIFICATE-----", one_line(KEY_PEM)) }
-    assert_match(/ORIGIN_CERTIFICATE_PEM isn't a PEM block/, message)
+    assert_match(/ORIGIN_CERTIFICATE_PEM has no -----END CERTIFICATE----- line/, message)
   end
 
   def test_unreadable_certificate
@@ -159,7 +177,8 @@ class KamalWithSecretsTest < Minitest::Test
 
   def test_unclosed_quote_and_missing_equals
     assert_match(/no closing/, error_for { SecretsFile.parse(%(A="open\nB=1\n)) })
-    assert_match(/no '='/, error_for { SecretsFile.parse("JUSTANAME\n") })
+    message = error_for { SecretsFile.parse("A=1\n#{KEY_PEM.lines[1]}") }
+    assert_equal "line 2 of the secrets file has no '=' and doesn't continue a value", message
   end
 
   def test_file_readable_by_others_is_refused
@@ -229,6 +248,14 @@ class KamalWithSecretsTest < Minitest::Test
   def test_proxy_certificate_missing
     message = error_for { SecretsFile.check_hosts({}, { "ORIGIN_CERTIFICATE_PEM" => [ "engine.iglesium.com" ] }) }
     assert_match(/must be set/, message)
+  end
+
+  def test_empty_override_means_the_default
+    previous = ENV.fetch("MEDIA_ENGINE_SECRETS", nil)
+    ENV["MEDIA_ENGINE_SECRETS"] = ""
+    assert_equal SecretsFile::DEFAULT_PATH, SecretsFile.path
+  ensure
+    ENV["MEDIA_ENGINE_SECRETS"] = previous
   end
 
   def test_named_pipe_as_1password_mounts_it
