@@ -38,6 +38,11 @@ class Video < ApplicationRecord
     TRANSITIONS.fetch(status).include?(new_status.to_s)
   end
 
+  # Every run's files are below this: {prefix}{tenant_id}/{video_id}/
+  def output_prefix
+    "#{MediaEngine::Storage.prefix}#{tenant.public_id}/#{public_id}/"
+  end
+
   # Moves to new_status, setting the matching timestamp. Raises on an illegal transition.
   def transition_to!(new_status, **attributes)
     new_status = new_status.to_s

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_04_000004) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_04_000005) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -77,6 +77,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_000004) do
     t.jsonb "plan", default: {}, null: false
     t.bigint "source_bytes"
     t.string "source_sha256"
+    t.datetime "ready_at"
+    t.datetime "purged_at"
     t.index ["public_id"], name: "index_processing_runs_on_public_id", unique: true
     t.index ["tenant_id"], name: "index_processing_runs_on_tenant_id"
     t.index ["video_id"], name: "index_processing_runs_on_video_id"

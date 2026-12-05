@@ -56,6 +56,20 @@ module V1
       render json: VideoPresenter.new(video.reload)
     end
 
+    # POST /v1/videos/:id/reprocess: 202
+    def reprocess
+      video = find_video
+      Videos::Reprocess.call(video, params.permit(:source_url).to_h.symbolize_keys.merge(params.key?(:features) ? { features: params[:features] } : {}))
+      render json: VideoPresenter.new(video.reload), status: :accepted
+    end
+
+    # DELETE /v1/videos/:id: 202. video.deleted follows when the files are gone.
+    def destroy
+      video = find_video
+      Videos::Delete.call(video)
+      render json: VideoPresenter.new(video.reload), status: :accepted
+    end
+
     private
 
     def find_video

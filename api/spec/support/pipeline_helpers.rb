@@ -31,7 +31,7 @@ module PipelineHelpers
   end
 
   def stub_storage
-    storage = instance_double(MediaEngine::Storage, put: true)
+    storage = instance_double(MediaEngine::Storage, put: true, delete: true, delete_prefix: true)
     allow(MediaEngine::Storage).to receive(:default).and_return(storage)
     storage
   end

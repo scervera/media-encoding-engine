@@ -16,7 +16,7 @@ module MediaEngine
       0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12
       192.0.0.0/24 192.0.2.0/24 192.168.0.0/16 198.18.0.0/15 198.51.100.0/24
       203.0.113.0/24 224.0.0.0/4 240.0.0.0/4 255.255.255.255/32
-      ::/128 ::1/128 ::ffff:0:0/96 64:ff9b::/96 100::/64 2001:db8::/32 fc00::/7 fe80::/10 ff00::/8
+      ::/128 ::1/128 ::ffff:0:0/96 64:ff9b::/96 64:ff9b:1::/48 100::/64 2001::/32 2001:db8::/32 2002::/16 fc00::/7 fe80::/10 ff00::/8
     ].map { |range| IPAddr.new(range) }.freeze
 
     MAX_LENGTH = 8192
@@ -39,15 +39,19 @@ module MediaEngine
       raise Rejected, "source_url must not contain credentials" if uri.userinfo
       return uri if insecure_allowed?
 
-      addresses = resolver.call(uri.host)
-      raise Rejected, "source_url host does not resolve" if addresses.empty?
-      if addresses.any? { |address| blocked?(address) }
-        raise Rejected, "source_url resolves to a private or reserved address"
-      end
-
+      public_addresses!(uri.host, resolver: resolver)
       uri
     rescue URI::InvalidURIError
       raise Rejected, "source_url is not a valid URL"
+    end
+
+    # The host's addresses, all of them public. Webhooks use this too.
+    def public_addresses!(host, resolver: method(:resolve))
+      addresses = resolver.call(host)
+      raise Rejected, "the URL's host does not resolve" if addresses.empty?
+      raise Rejected, "the URL resolves to a private or reserved address" if addresses.any? { |address| blocked?(address) }
+
+      addresses
     end
 
     def blocked?(address)

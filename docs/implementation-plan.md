@@ -187,6 +187,8 @@ Each milestone is a thin vertical slice that ends in a demonstrable state. Miles
 
 **Exit:** acceptance criteria 6 and 8.
 
+**Built.** `scripts/lifecycle-test.sh` checks both criteria on the Compose stack. See decision 0010 and [the webhook guide](webhooks.md).
+
 ### M7: Stream-compatible API
 
 Build exactly what `docs/stream-inventory.md` lists, after D1 and D5:

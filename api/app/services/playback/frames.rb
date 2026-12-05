@@ -27,7 +27,7 @@ module Playback
 
     def valid?(run, time, height)
       video = run.video
-      video.kind == "video" && time.between?(0, video.duration_seconds.to_f) &&
+      video.kind == "video" && !video.status.in?(%w[deleting deleted]) && run.purged_at.nil? && time.between?(0, video.duration_seconds.to_f) &&
         (height == video.height || (HEIGHTS.include?(height) && height < video.height))
     end
 

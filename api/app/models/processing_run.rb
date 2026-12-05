@@ -17,7 +17,7 @@ class ProcessingRun < ApplicationRecord
   validates :transcript_status, inclusion: { in: TRANSCRIPT_STATUSES }
 
   # Output prefix for this run: {prefix}{tenant_id}/{video_id}/{run_id}/
-  def output_prefix(base_prefix = MediaEngine::Storage.prefix)
-    "#{base_prefix}#{tenant.public_id}/#{video.public_id}/#{public_id}/"
+  def output_prefix
+    "#{video.output_prefix}#{public_id}/"
   end
 end

@@ -132,6 +132,8 @@ jobs:
         run: |
           npm ci --prefix edge
           scripts/edge-test.sh
+      - name: A killed worker, reprocessing, deleting, webhooks
+        run: scripts/lifecycle-test.sh
       - name: Logs on failure
         if: failure()
         run: docker compose --profile dev logs --no-color

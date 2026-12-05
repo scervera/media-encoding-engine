@@ -10,6 +10,8 @@ class PublishRunJob < ApplicationJob
     return if run.status == "failed" || run.status == "canceled"
 
     run.with_lock do
+      next if run.status == "canceled"
+
       planned = Array(run.plan["rungs"]).map { |rung| rung["name"] }
       published = run.renditions.published.where(name: planned).to_a
       next if published.empty?
@@ -22,14 +24,18 @@ class PublishRunJob < ApplicationJob
       stage.update!(status: ready ? "succeeded" : "running", started_at: stage.started_at || Time.current,
                     progress: (100.0 * published.size / planned.size).round(2), finished_at: (Time.current if ready))
 
+      run.update!(ready_at: Time.current) if ready && run.ready_at.nil?
       video = run.video
       next unless video.current_run_id == run.id
 
       if video.status == "processing" && video.can_transition_to?("playable")
         run.update!(first_playable_at: Time.current)
         video.transition_to!(ready ? :ready : :playable)
+        Webhooks::Emit.call("video.playable", run)
+        Webhooks::Emit.call("video.ready", run) if ready
       elsif video.status == "playable" && ready
         video.transition_to!(:ready)
+        Webhooks::Emit.call("video.ready", run)
       end
       Playback::Index.write(video)
       FinalizeRunJob.perform_later(run.id) if ready

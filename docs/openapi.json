@@ -1563,6 +1563,357 @@
             }
           }
         }
+      },
+      "delete": {
+        "summary": "Delete a video and its files; video.deleted follows when they are gone",
+        "tags": [
+          "Videos"
+        ],
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "deleting"
+          }
+        }
+      }
+    },
+    "/v1/webhook_endpoints": {
+      "get": {
+        "summary": "List webhook endpoints",
+        "tags": [
+          "Webhooks"
+        ],
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "endpoints, without their secrets"
+          }
+        }
+      },
+      "post": {
+        "summary": "Create a webhook endpoint",
+        "tags": [
+          "Webhooks"
+        ],
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "created, for every event unless some are named",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "secret"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "events": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "video.playable",
+                          "video.ready",
+                          "video.failed",
+                          "video.transcript.ready",
+                          "video.transcript.failed",
+                          "video.deleted"
+                        ]
+                      }
+                    },
+                    "active": {
+                      "type": "boolean"
+                    },
+                    "previous_secret_expires_at": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "created_at": {
+                      "type": "string"
+                    },
+                    "secret": {
+                      "type": "string",
+                      "description": "Shown once"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "not an https URL, or an unknown event",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string"
+                  },
+                  "events": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "video.playable",
+                        "video.ready",
+                        "video.failed",
+                        "video.transcript.ready",
+                        "video.transcript.failed",
+                        "video.deleted"
+                      ]
+                    }
+                  },
+                  "active": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/webhook_endpoints/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "patch": {
+        "summary": "Change a webhook endpoint",
+        "tags": [
+          "Webhooks"
+        ],
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "changed"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string"
+                  },
+                  "events": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "video.playable",
+                        "video.ready",
+                        "video.failed",
+                        "video.transcript.ready",
+                        "video.transcript.failed",
+                        "video.deleted"
+                      ]
+                    }
+                  },
+                  "active": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete a webhook endpoint",
+        "tags": [
+          "Webhooks"
+        ],
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "deleted"
+          },
+          "404": {
+            "description": "another tenant's"
+          }
+        }
+      }
+    },
+    "/v1/webhook_endpoints/{id}/rotate_secret": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Replace the signing secret; the old one also signs for 24 hours",
+        "tags": [
+          "Webhooks"
+        ],
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the new secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "secret"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "events": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "video.playable",
+                          "video.ready",
+                          "video.failed",
+                          "video.transcript.ready",
+                          "video.transcript.failed",
+                          "video.deleted"
+                        ]
+                      }
+                    },
+                    "active": {
+                      "type": "boolean"
+                    },
+                    "previous_secret_expires_at": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "created_at": {
+                      "type": "string"
+                    },
+                    "secret": {
+                      "type": "string",
+                      "description": "Shown once"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/videos/{id}/reprocess": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Process a ready or failed video again; viewers keep the old version until the new one is complete",
+        "tags": [
+          "Videos"
+        ],
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": "processing"
+          },
+          "409": {
+            "description": "still being processed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "source_url": {
+                    "type": "string",
+                    "description": "A fresh presigned URL, if the old one has expired"
+                  },
+                  "features": {
+                    "type": "object",
+                    "description": "As for creating a video. Default: the last run's"
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     }
   }

@@ -81,7 +81,13 @@ module MediaEngine
       client.get_object(bucket: bucket, key: key).body.read
     end
 
+    def delete(key)
+      client.delete_object(bucket: bucket, key: key)
+    end
+
     def delete_prefix(prefix)
+      raise ArgumentError, "refusing to delete #{prefix.inspect}" unless prefix.to_s.end_with?("/") && prefix != self.class.prefix
+
       client.list_objects_v2(bucket: bucket, prefix: prefix).each do |page|
         keys = page.contents.map { |object| { key: object.key } }
         client.delete_objects(bucket: bucket, delete: { objects: keys, quiet: true }) if keys.any?

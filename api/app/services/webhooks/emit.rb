@@ -1,5 +1,5 @@
 module Webhooks
-  # Queues an event for every endpoint that subscribes to it. M6 delivers them.
+  # Queues an event for every endpoint that subscribes to it.
   module Emit
     module_function
 
@@ -12,7 +12,10 @@ module Webhooks
                 status: video.status }.merge(data)
       }
       run.tenant.webhook_endpoints.where(active: true, kind: "native").where("? = ANY(events)", type).find_each do |endpoint|
-        endpoint.webhook_deliveries.create!(tenant: run.tenant, event_id: event[:id], event: type, payload: event)
+        delivery = endpoint.webhook_deliveries.create!(
+          tenant: run.tenant, event_id: event[:id], event: type, payload: event, next_attempt_at: Time.current
+        )
+        DeliverWebhookJob.perform_later(delivery.id)
       end
     end
   end

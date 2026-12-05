@@ -38,7 +38,7 @@ module V1
     private
 
     def load_video
-      @video = Current.tenant.videos.not_deleted.find_by!(public_id: params[:id])
+      @video = Current.tenant.videos.where.not(status: %w[deleting deleted]).find_by!(public_id: params[:id])
     end
 
     def links(result)

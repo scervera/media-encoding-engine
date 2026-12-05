@@ -14,3 +14,4 @@ decisions D1–D13 are in [implementation-plan.md](../implementation-plan.md).
 | [0007](0007-remux-and-optional-stages.md) | Copying a source into its rung, and stages that may fail | Accepted (M3) |
 | [0008](0008-transcription.md) | How transcription works | Accepted (M4) |
 | [0009](0009-edge-delivery.md) | Playback delivery | Accepted (M5) |
+| [0010](0010-reprocess-delete-webhooks.md) | Reprocessing, deleting and webhooks | Accepted (M6) |

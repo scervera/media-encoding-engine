@@ -13,7 +13,7 @@ transcript, with outputs on Cloudflare R2. It replaces Cloudflare Stream.
 
 ## Status
 
-M5 is built: `POST /v1/videos` with a presigned source URL runs fetch, probe, the full
+M6 is built: `POST /v1/videos` with a presigned source URL runs fetch, probe, the full
 ladder as CMAF HLS, a poster and a thumbnail sprite. The video is `playable` after its
 first rung and `ready` after the last. Audio-only sources work too, and a source that
 already matches a rung can be copied instead of encoded (tenant flag `remux_fast_path`).
@@ -21,8 +21,9 @@ On request it also writes a transcript with captions and a listening copy of the
 The Mac worker encodes and transcribes in hardware, built and tested on a MacBook Pro;
 its install on the Mac Studio is still to do. An edge Worker serves playback, with signed
 links, frames on demand and viewing analytics. It is not deployed yet
-([runbook](docs/runbooks/cloudflare.md)). Webhooks and the Stream compatibility layer
-follow in M6–M8
+([runbook](docs/runbooks/cloudflare.md)). Videos can be processed again or deleted, and
+[webhooks](docs/webhooks.md) report what happens. The Stream compatibility layer and
+production deployment follow in M7 and M8
 ([plan](docs/implementation-plan.md)).
 
 ## Layout
@@ -48,6 +49,7 @@ docker compose --profile dev up -d       # postgres, garage, api, jobs, linux wo
 scripts/garage-bootstrap.sh              # once: layout, dev key, buckets
 scripts/smoke-test.sh                    # health, auth, worker check-in, storage
 scripts/pipeline-test.sh                 # a fixture through fetch, encode and publish
+scripts/lifecycle-test.sh                # a killed worker, reprocessing, deleting, webhooks
 ```
 
 `scripts/pipeline-test.sh` uploads a fixture to a stand-in for IGLESIUM's bucket

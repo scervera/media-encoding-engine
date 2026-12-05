@@ -34,7 +34,8 @@ class Rack::Attack
     body = { error: { code: "rate_limited", message: "Too many requests", details: nil } }.to_json
     [ 429, { "Content-Type" => "application/json", "Retry-After" => "60" }, [ body ] ]
   end
-  self.blocklisted_responder = lambda do |_request|
+  self.blocklisted_responder = lambda do |request|
+    Rails.logger.warn({ event: "auth_blocked", ip: request.ip }.to_json)
     body = { error: { code: "rate_limited", message: "Too many requests", details: nil } }.to_json
     [ 429, { "Content-Type" => "application/json", "Retry-After" => "600" }, [ body ] ]
   end

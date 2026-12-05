@@ -6,9 +6,19 @@ module Playback
 
     module_function
 
-    # The run viewers see: the newest one with a playable rung.
+    # The run viewers see: the newest complete one. Before there is one, the newest with
+    # a playable rung. A run that is replacing another does not take over half finished.
     def run_for(video)
-      video.processing_runs.where.not(first_playable_at: nil).order(:id).last
+      runs = video.processing_runs.where(purged_at: nil).order(:id)
+      runs.where.not(ready_at: nil).last || runs.where.not(first_playable_at: nil).last
+    end
+
+    def names(video)
+      [ "#{video.public_id}.json", "uid/#{video.compat_uid}.json" ].map { |name| "#{MediaEngine::Storage.prefix}index/#{name}" }
+    end
+
+    def delete(video)
+      names(video).each { |key| MediaEngine::Storage.default.delete(key) }
     end
 
     # Locks the video so that a change of visibility and a newly published run cannot
@@ -18,10 +28,7 @@ module Playback
         next unless (run = run_for(video))
 
         body = entry(video, run).to_json
-        storage = MediaEngine::Storage.default
-        [ "#{video.public_id}.json", "uid/#{video.compat_uid}.json" ].each do |name|
-          storage.put("#{MediaEngine::Storage.prefix}index/#{name}", body, cache_control: CACHE_CONTROL)
-        end
+        names(video).each { |key| MediaEngine::Storage.default.put(key, body, cache_control: CACHE_CONTROL) }
       end
     end
 

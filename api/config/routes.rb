@@ -5,12 +5,16 @@ Rails.application.routes.draw do
   namespace :v1, defaults: { format: :json } do
     get "openapi.json", to: "openapi#show", as: :openapi
     resource :tenant, only: :show
-    resources :videos, only: %i[create show index update] do
+    resources :videos, only: %i[create show index update destroy] do
       member do
+        post "reprocess"
         get "playback", to: "playback#show"
         post "playback_tokens", to: "playback#create_token"
         get "artifacts/:kind", to: "playback#artifact", as: :artifact
       end
+    end
+    resources :webhook_endpoints, only: %i[index create update destroy] do
+      post "rotate_secret", on: :member
     end
     get "usage", to: "usage#index"
   end

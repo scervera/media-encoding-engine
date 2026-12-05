@@ -10,8 +10,8 @@
 - **The Worker never asks the API who may watch.** It reads `index/{video_id}.json` from the
   bucket, cached for 30 seconds. A change of visibility is written there in the same
   transaction, and takes up to about 30 seconds to reach viewers.
-- The index points at the newest run that can be played, so a video stays watchable while it
-  is processed again.
+- The index points at the run viewers should see, so a video stays watchable while it is
+  processed again ([0010](0010-reprocess-delete-webhooks.md)).
 - **Only playback files are served.** Transcripts and the audio file come from
   `GET /v1/videos/:id/artifacts/:kind`, as 15-minute links straight to storage.
 - **Frames:** the API waits up to 10 seconds for a worker to make a missing frame, which took

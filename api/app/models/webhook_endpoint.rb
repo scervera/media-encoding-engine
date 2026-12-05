@@ -15,7 +15,7 @@ class WebhookEndpoint < ApplicationRecord
 
   validates :kind, inclusion: { in: KINDS }
   validates :url, presence: true
-  validate :url_is_https
+  validate :url_is_safe
   validate :events_are_known
 
   def self.generate_secret
@@ -37,9 +37,10 @@ class WebhookEndpoint < ApplicationRecord
 
   # Shape check only. The SSRF check (resolved address, no private ranges) runs at
   # delivery time, because DNS can change after the endpoint is saved.
-  def url_is_https
+  def url_is_safe
     uri = URI.parse(url.to_s)
-    errors.add(:url, "must be an https URL with a host") unless uri.is_a?(URI::HTTPS) && uri.host.present? && uri.userinfo.nil?
+    scheme = uri.is_a?(URI::HTTPS) || (uri.is_a?(URI::HTTP) && MediaEngine::SourceUrl.insecure_allowed?)
+    errors.add(:url, "must be an https URL with a host") unless scheme && uri.host.present? && uri.userinfo.nil?
   rescue URI::InvalidURIError
     errors.add(:url, "is not a valid URL")
   end

@@ -104,9 +104,11 @@ module Pipeline
       end
 
       def fail!(item, lease_token, error_code:, message: nil, retryable: false)
-        item.with_lock do
-          verify_lease!(item, lease_token)
-          record_failure!(item, error_code, message, retryable)
+        MediaEngine::Deadlock.retrying do # two items of one run can fail together
+          item.with_lock do
+            verify_lease!(item, lease_token)
+            record_failure!(item, error_code, message, retryable)
+          end
         end
       end
 
@@ -161,6 +163,7 @@ module Pipeline
           video = run.video
           if video.current_run_id == run.id && video.can_transition_to?("failed")
             video.transition_to!(:failed, error_code: error_code)
+            Webhooks::Emit.call("video.failed", run, error_code: error_code)
           end
         end
         Rails.logger.warn({ event: "run.failed", run_id: run.public_id, video_id: run.video.public_id,

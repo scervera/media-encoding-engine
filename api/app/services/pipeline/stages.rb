@@ -4,6 +4,8 @@ module Pipeline
     module_function
 
     def handle_completion(item, result)
+      return if item.run.reload.status == "canceled" # the video was deleted meanwhile
+
       case item.stage
       when "fetch" then fetched(item, result)
       when "encode" then encoded(item, result)

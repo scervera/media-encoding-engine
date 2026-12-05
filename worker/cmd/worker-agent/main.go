@@ -85,6 +85,8 @@ func main() {
 		Log:          log,
 	}
 	executor.PruneSources(cfg.SourceCacheTTL)
+	// Left behind if the agent was killed. Nothing is running yet.
+	_ = os.RemoveAll(filepath.Join(cfg.ScratchDir, "work"))
 	lanes := []runner.Lane{
 		{Slots: cfg.MaxConcurrentEncodes, Stages: []string{"fetch", "encode", "assets", "audio"}},
 		{Slots: 1, Stages: []string{"frame"}}, // a viewer is waiting
