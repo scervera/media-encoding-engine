@@ -16,7 +16,8 @@ module Webhooks
     class << self
       def call(endpoint, body, now: Time.current)
         uri = URI.parse(endpoint.url)
-        Timeout.timeout(TIMEOUT) { post(uri, body, signature(endpoint, body, now)) }
+        headers = endpoint.kind == "stream_compat" ? stream_signature(endpoint, body, now) : signature(endpoint, body, now)
+        Timeout.timeout(TIMEOUT) { post(uri, body, headers) }
       rescue MediaEngine::SourceUrl::Rejected => error
         Rails.logger.warn({ event: "webhook.rejected", endpoint: endpoint.public_id, reason: error.message }.to_json)
         Result.new(nil, error.message)
@@ -29,19 +30,23 @@ module Webhooks
       def signature(endpoint, body, now)
         time = now.to_i
         digests = endpoint.signing_secrets.map { |secret| "v1=#{OpenSSL::HMAC.hexdigest("SHA256", secret, "#{time}.#{body}")}" }
-        [ "t=#{time}", *digests ].join(",")
+        { "Engine-Signature" => [ "t=#{time}", *digests ].join(",") }
+      end
+
+      def stream_signature(endpoint, body, now)
+        digest = OpenSSL::HMAC.hexdigest("SHA256", endpoint.secret, "#{now.to_i}.#{body}")
+        { "Webhook-Signature" => "time=#{now.to_i},sig1=#{digest}" }
       end
 
       private
 
-      def post(uri, body, signature)
+      def post(uri, body, headers)
         http = Net::HTTP.new(uri.host, uri.port, nil) # nil: no proxy
         http.ipaddr = MediaEngine::SourceUrl.public_addresses!(uri.host).first unless MediaEngine::SourceUrl.insecure_allowed?
         http.use_ssl = uri.scheme == "https"
         http.open_timeout = http.read_timeout = http.write_timeout = TIMEOUT
         http.max_retries = 0
-        request = Net::HTTP::Post.new(uri.request_uri, "Content-Type" => "application/json", "User-Agent" => "media-engine",
-                                                       "Engine-Signature" => signature)
+        request = Net::HTTP::Post.new(uri.request_uri, "Content-Type" => "application/json", "User-Agent" => "media-engine", **headers)
         http.start { read(http, request, body) }
       end
 

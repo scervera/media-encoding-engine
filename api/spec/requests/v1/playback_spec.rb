@@ -145,6 +145,13 @@ RSpec.describe "Playback", type: :request do
         end
       end
 
+      it "gives each video's uid" do
+        report = UsageReport.new(tenant: tenant, from: Date.current, to: Date.current, group_by: "video")
+        allow(report).to receive(:query).and_return([ { "grouped" => id, "minutes" => "3" }, { "grouped" => "vid_gone", "minutes" => 1 } ])
+        expect(report.rows).to eq([ { "video" => id, "minutes_viewed" => 3.0, "uid" => video.compat_uid },
+                                    { "video" => "vid_gone", "minutes_viewed" => 1.0, "uid" => nil } ])
+      end
+
       response "503", "analytics are not set up" do
         schema "$ref" => "#/components/schemas/error"
         run_test!

@@ -19,6 +19,14 @@ Rails.application.routes.draw do
     get "usage", to: "usage#index"
   end
 
+  # Cloudflare Stream's API. Clients replace https://api.cloudflare.com/client/v4 with /compat.
+  scope "compat/accounts/:account_id/stream", module: :stream_compat, defaults: { format: :json } do
+    post "copy", to: "videos#copy"
+    get ":uid", to: "videos#show"
+    delete ":uid", to: "videos#destroy"
+    post ":uid/token", to: "videos#token"
+  end
+
   namespace :internal, defaults: { format: :json } do
     namespace :v1 do
       post "workers/ping", to: "workers#ping"

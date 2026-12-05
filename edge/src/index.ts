@@ -90,20 +90,20 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
 async function authorize(url: URL, env: Env, ctx: ExecutionContext): Promise<Target | Response> {
   const parts = url.pathname.slice(1).split("/")
   const notFound = () => fail(404, "not found")
+  const secrets = env.PLAYBACK_TOKEN_SECRETS.split(",").filter(Boolean)
 
   if (parts[1] === "manifest" || parts[1] === "thumbnails") {
     const [id, kind, ...rest] = parts as [string, string, ...string[]]
     const name = rest.join("/")
     const file = kind === "thumbnails" ? name : `hls/${name === "video.m3u8" ? "master.m3u8" : name}`
     if (!PLAYABLE.test(file)) return notFound()
-    const grant = id.includes(".") ? await verifyJwt(id, (kid) => json<SigningKey>(`keys/${kid}.json`, url, env, ctx)) : null
+    const grant = id.includes(".") ? await verifyJwt(id, (kid) => json<SigningKey>(`keys/${kid}.json`, url, env, ctx), secrets) : null
     if (id.includes(".") && !grant) return fail(403, "invalid or expired token")
     const uid = grant?.uid ?? id
     if (!/^[0-9a-f]{32}$/.test(uid)) return notFound()
     const entry = await json<Entry>(`index/uid/${uid}.json`, url, env, ctx)
     if (!entry) return notFound()
-    // Any tenant's key is valid, but only for that tenant's videos.
-    if (grant ? grant.tenant !== entry.tenant_id : entry.visibility !== "public") return fail(403, "a valid token is required")
+    if (grant ? grant.tenant !== null && grant.tenant !== entry.tenant_id : entry.visibility !== "public") return fail(403, "a valid token is required")
     return { entry, run: entry.run_id, file, signed: grant !== null }
   }
 
@@ -112,7 +112,6 @@ async function authorize(url: URL, env: Env, ctx: ExecutionContext): Promise<Tar
   const file = rest.join("/")
   if (!/^ten_\w+$/.test(tenant ?? "") || !/^vid_\w+$/.test(video ?? "") || !/^run_\w+$/.test(run ?? "") || !PLAYABLE.test(file)) return notFound()
   if (token !== undefined) {
-    const secrets = env.PLAYBACK_TOKEN_SECRETS.split(",").filter(Boolean)
     if (!(await validToken(token, video!, run!, secrets))) return fail(403, "invalid or expired token")
   }
   const entry = await json<Entry>(`index/${video}.json`, url, env, ctx)

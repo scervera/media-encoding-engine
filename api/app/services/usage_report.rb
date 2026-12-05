@@ -16,7 +16,12 @@ class UsageReport
   end
 
   def rows
-    query.map { |row| { @group_by => row["grouped"], "minutes_viewed" => row["minutes"].to_f.round(2) } }
+    rows = query.map { |row| { @group_by => row["grouped"], "minutes_viewed" => row["minutes"].to_f.round(2) } }
+    return rows unless @group_by == "video"
+
+    # The uid is what Stream-compatible clients know a video by.
+    uids = @tenant.videos.where(public_id: rows.pluck("video")).pluck(:public_id, :compat_uid).to_h
+    rows.map { |row| row.merge("uid" => uids[row["video"]]) }
   end
 
   # Every value comes from the database or a parsed Date, never from the request's text.

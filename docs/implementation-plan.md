@@ -209,6 +209,8 @@ Build exactly what `docs/stream-inventory.md` lists, after D1 and D5:
 
 **Exit:** acceptance criterion 7.
 
+**Built.** `scripts/compat-test.sh` runs Cloudflare's SDK against `/compat` and plays the result. See decision 0011 and the [cutover runbook](runbooks/iglesium-cutover.md).
+
 ### M8: Production and burst capacity
 
 - Two Kamal configs (D9). Managed Postgres. Secrets only in Kamal secrets. Backward-compatible migrations. A long `stop_wait_time` for workers, and the Go agent releases its lease on SIGTERM.

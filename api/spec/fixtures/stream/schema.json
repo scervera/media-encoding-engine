@@ -1,0 +1,529 @@
+{
+ "source": "https://github.com/cloudflare/api-schemas (openapi.json), 2026-12-04, with references resolved",
+ "video": {
+  "allOf": [
+   {
+    "type": "object",
+    "allOf": [
+     {
+      "type": "object",
+      "properties": {
+       "errors": {
+        "type": "array",
+        "items": {
+         "properties": {
+          "code": {
+           "type": "integer",
+           "minimum": 1000
+          },
+          "documentation_url": {
+           "type": "string"
+          },
+          "message": {
+           "type": "string"
+          },
+          "source": {
+           "type": "object",
+           "properties": {
+            "pointer": {
+             "type": "string"
+            }
+           }
+          }
+         },
+         "required": [
+          "code",
+          "message"
+         ],
+         "type": "object"
+        }
+       },
+       "messages": {
+        "type": "array",
+        "items": {
+         "properties": {
+          "code": {
+           "type": "integer",
+           "minimum": 1000
+          },
+          "documentation_url": {
+           "type": "string"
+          },
+          "message": {
+           "type": "string"
+          },
+          "source": {
+           "type": "object",
+           "properties": {
+            "pointer": {
+             "type": "string"
+            }
+           }
+          }
+         },
+         "required": [
+          "code",
+          "message"
+         ],
+         "type": "object"
+        }
+       },
+       "success": {
+        "type": "boolean",
+        "enum": [
+         true
+        ]
+       }
+      },
+      "required": [
+       "success",
+       "errors",
+       "messages"
+      ]
+     }
+    ]
+   },
+   {
+    "properties": {
+     "result": {
+      "type": "object",
+      "properties": {
+       "allowedOrigins": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "clippedFrom": {
+        "type": "string"
+       },
+       "created": {
+        "type": "string",
+        "format": "date-time"
+       },
+       "creator": {
+        "type": "string",
+        "maxLength": 64
+       },
+       "customerCode": {
+        "type": "string"
+       },
+       "duration": {
+        "type": "number"
+       },
+       "encodingMode": {
+        "type": "string",
+        "enum": [
+         "default",
+         "previewFirst"
+        ]
+       },
+       "input": {
+        "type": "object",
+        "properties": {
+         "height": {
+          "type": "integer"
+         },
+         "width": {
+          "type": "integer"
+         }
+        }
+       },
+       "liveInput": {
+        "type": "string",
+        "maxLength": 32,
+        "x-fern-type-name": "LiveInputId",
+        "x-forge-model-name": "LiveInputId"
+       },
+       "maxDurationSeconds": {
+        "type": "integer",
+        "maximum": 36000,
+        "minimum": 1
+       },
+       "maxSizeBytes": {
+        "type": "integer",
+        "format": "int64"
+       },
+       "meta": {
+        "type": "object"
+       },
+       "modified": {
+        "type": "string",
+        "format": "date-time"
+       },
+       "playback": {
+        "type": "object",
+        "properties": {
+         "dash": {
+          "type": "string"
+         },
+         "hls": {
+          "type": "string"
+         }
+        }
+       },
+       "preview": {
+        "type": "string",
+        "format": "uri"
+       },
+       "previewStatus": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "enum": [
+         "pending",
+         "ready",
+         "error",
+         "not-eligible-container",
+         "not-eligible-video-codec",
+         "not-eligible-audio-codec",
+         "not-eligible-resolution",
+         "not-eligible-bitrate",
+         "not-eligible-gop",
+         "not-eligible-pixel-format",
+         "not-eligible-edit-list"
+        ]
+       },
+       "publicDetails": {
+        "type": "object",
+        "properties": {
+         "channel_link": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "logo": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "media_id": {
+          "type": "integer"
+         },
+         "share_link": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "title": {
+          "type": [
+           "string",
+           "null"
+          ]
+         }
+        }
+       },
+       "readyToStream": {
+        "type": "boolean"
+       },
+       "readyToStreamAt": {
+        "type": "string",
+        "format": "date-time"
+       },
+       "requireSignedURLs": {
+        "type": "boolean"
+       },
+       "scheduledDeletion": {
+        "type": "string",
+        "format": "date-time"
+       },
+       "size": {
+        "type": "number"
+       },
+       "status": {
+        "properties": {
+         "errorReasonCode": {
+          "type": "string"
+         },
+         "errorReasonText": {
+          "type": "string"
+         },
+         "pctComplete": {
+          "type": "string"
+         },
+         "state": {
+          "type": "string",
+          "enum": [
+           "pendingupload",
+           "downloading",
+           "queued",
+           "inprogress",
+           "ready",
+           "error",
+           "live-inprogress"
+          ]
+         }
+        }
+       },
+       "thumbnail": {
+        "type": "string",
+        "format": "uri"
+       },
+       "thumbnailTimestampPct": {
+        "type": "number",
+        "maximum": 1,
+        "minimum": 0
+       },
+       "uid": {
+        "type": "string",
+        "maxLength": 32
+       },
+       "uploadExpiry": {
+        "type": "string",
+        "format": "date-time"
+       },
+       "uploaded": {
+        "type": "string",
+        "format": "date-time"
+       },
+       "watermark": {
+        "type": "object",
+        "properties": {
+         "created": {
+          "type": "string",
+          "format": "date-time"
+         },
+         "downloadedFrom": {
+          "type": "string"
+         },
+         "height": {
+          "type": "integer"
+         },
+         "name": {
+          "type": "string"
+         },
+         "opacity": {
+          "type": "number",
+          "maximum": 1,
+          "minimum": 0
+         },
+         "padding": {
+          "type": "number",
+          "maximum": 1,
+          "minimum": 0
+         },
+         "position": {
+          "type": "string"
+         },
+         "scale": {
+          "type": "number",
+          "maximum": 1,
+          "minimum": 0
+         },
+         "size": {
+          "type": "number"
+         },
+         "uid": {
+          "type": "string",
+          "maxLength": 32
+         },
+         "width": {
+          "type": "integer"
+         }
+        }
+       }
+      }
+     }
+    },
+    "type": "object"
+   }
+  ]
+ },
+ "token": {
+  "allOf": [
+   {
+    "type": "object",
+    "allOf": [
+     {
+      "type": "object",
+      "properties": {
+       "errors": {
+        "type": "array",
+        "items": {
+         "properties": {
+          "code": {
+           "type": "integer",
+           "minimum": 1000
+          },
+          "documentation_url": {
+           "type": "string"
+          },
+          "message": {
+           "type": "string"
+          },
+          "source": {
+           "type": "object",
+           "properties": {
+            "pointer": {
+             "type": "string"
+            }
+           }
+          }
+         },
+         "required": [
+          "code",
+          "message"
+         ],
+         "type": "object"
+        }
+       },
+       "messages": {
+        "type": "array",
+        "items": {
+         "properties": {
+          "code": {
+           "type": "integer",
+           "minimum": 1000
+          },
+          "documentation_url": {
+           "type": "string"
+          },
+          "message": {
+           "type": "string"
+          },
+          "source": {
+           "type": "object",
+           "properties": {
+            "pointer": {
+             "type": "string"
+            }
+           }
+          }
+         },
+         "required": [
+          "code",
+          "message"
+         ],
+         "type": "object"
+        }
+       },
+       "success": {
+        "type": "boolean",
+        "enum": [
+         true
+        ]
+       }
+      },
+      "required": [
+       "success",
+       "errors",
+       "messages"
+      ]
+     }
+    ]
+   },
+   {
+    "properties": {
+     "result": {
+      "type": "object",
+      "properties": {
+       "token": {
+        "type": "string"
+       }
+      }
+     }
+    },
+    "type": "object"
+   }
+  ]
+ },
+ "error": {
+  "type": "object",
+  "properties": {
+   "errors": {
+    "allOf": [
+     {
+      "type": "array",
+      "items": {
+       "properties": {
+        "code": {
+         "type": "integer",
+         "minimum": 1000
+        },
+        "documentation_url": {
+         "type": "string"
+        },
+        "message": {
+         "type": "string"
+        },
+        "source": {
+         "type": "object",
+         "properties": {
+          "pointer": {
+           "type": "string"
+          }
+         }
+        }
+       },
+       "required": [
+        "code",
+        "message"
+       ],
+       "type": "object"
+      }
+     }
+    ],
+    "minLength": 1
+   },
+   "messages": {
+    "allOf": [
+     {
+      "type": "array",
+      "items": {
+       "properties": {
+        "code": {
+         "type": "integer",
+         "minimum": 1000
+        },
+        "documentation_url": {
+         "type": "string"
+        },
+        "message": {
+         "type": "string"
+        },
+        "source": {
+         "type": "object",
+         "properties": {
+          "pointer": {
+           "type": "string"
+          }
+         }
+        }
+       },
+       "required": [
+        "code",
+        "message"
+       ],
+       "type": "object"
+      }
+     }
+    ]
+   },
+   "result": {
+    "type": [
+     "object",
+     "null"
+    ],
+    "enum": [
+     null
+    ]
+   },
+   "success": {
+    "type": "boolean",
+    "enum": [
+     false
+    ]
+   }
+  },
+  "required": [
+   "success",
+   "errors",
+   "messages",
+   "result"
+  ]
+ }
+}

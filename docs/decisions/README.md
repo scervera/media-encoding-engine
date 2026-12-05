@@ -15,3 +15,4 @@ decisions D1–D13 are in [implementation-plan.md](../implementation-plan.md).
 | [0008](0008-transcription.md) | How transcription works | Accepted (M4) |
 | [0009](0009-edge-delivery.md) | Playback delivery | Accepted (M5) |
 | [0010](0010-reprocess-delete-webhooks.md) | Reprocessing, deleting and webhooks | Accepted (M6) |
+| [0011](0011-stream-compat.md) | The Stream-compatible API | Accepted (M7) |

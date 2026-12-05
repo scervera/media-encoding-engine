@@ -132,6 +132,7 @@ jobs:
         run: |
           npm ci --prefix edge
           scripts/edge-test.sh
+          scripts/compat-test.sh
       - name: A killed worker, reprocessing, deleting, webhooks
         run: scripts/lifecycle-test.sh
       - name: Logs on failure

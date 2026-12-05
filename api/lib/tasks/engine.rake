@@ -25,6 +25,16 @@ namespace :engine do
     end
   end
 
+  namespace :tenant do
+    desc "Set the account id that Stream-compatible calls use: engine:tenant:compat_account TENANT=iglesium COMPAT_ACCOUNT_ID=..."
+    task compat_account: :environment do
+      tenant = engine_tenant!
+      tenant.update!(compat_account_id: engine_env!("COMPAT_ACCOUNT_ID"))
+      engine_audit("tenant.compat_account", tenant: tenant.public_id)
+      puts "#{tenant.name} answers Stream-compatible calls for account #{tenant.compat_account_id}"
+    end
+  end
+
   namespace :api_key do
     desc "Create an API key: engine:api_key:create TENANT=iglesium LABEL=iglesium-prod SCOPES=native,compat"
     task create: :environment do
@@ -71,22 +81,45 @@ namespace :engine do
     end
   end
 
+  # Stream-compatible signed URLs. Tokens signed with any active key of the tenant work.
   namespace :signing_key do
-    desc "Rotate the Stream-compatible signing key (built in M7)"
+    desc "Create a signing key and print its private half once: engine:signing_key:rotate TENANT=iglesium"
     task rotate: :environment do
-      abort "engine:signing_key:rotate is built in M7 (Stream-compatible API)"
+      key, pair = StreamCompat::Keys.generate(engine_tenant!)
+      engine_audit("signing_key.created", tenant: key.tenant.public_id, kid: key.key_id)
+      puts "Signing key #{key.key_id}. Earlier keys keep working until you revoke them."
+      puts "Store the private key now; it is not shown again:"
+      puts pair.to_pem
     end
 
-    desc "Import an existing public JWK (built in M7): engine:signing_key:import TENANT=... KID=... JWK=..."
+    desc "Import a key in use, read from standard input (JWK or PEM): engine:signing_key:import TENANT=iglesium KID=... < key"
     task import: :environment do
-      abort "engine:signing_key:import is built in M7 (Stream-compatible API)"
+      key = StreamCompat::Keys.import(engine_tenant!, engine_env!("KID"), $stdin.read)
+      engine_audit("signing_key.imported", tenant: key.tenant.public_id, kid: key.key_id)
+      puts "Imported the public half of #{key.key_id}"
+    rescue ArgumentError => error
+      abort "Not imported: #{error.message}"
+    end
+
+    desc "Revoke a signing key: engine:signing_key:revoke KID=..."
+    task revoke: :environment do
+      key = SigningKey.active.find_by(key_id: engine_env!("KID")) || abort("Signing key not found")
+      StreamCompat::Keys.revoke(key)
+      engine_audit("signing_key.revoked", tenant: key.tenant.public_id, kid: key.key_id)
+      puts "Revoked #{key.key_id}"
     end
   end
 
   namespace :compat_webhook do
-    desc "Set the Stream-compatible webhook URL (built in M7)"
+    desc "Set the Stream-compatible webhook and print its secret: engine:compat_webhook:set TENANT=iglesium URL=https://..."
     task set: :environment do
-      abort "engine:compat_webhook:set is built in M7 (Stream-compatible API)"
+      tenant = engine_tenant!
+      endpoint = tenant.webhook_endpoints.find_or_initialize_by(kind: "stream_compat")
+      endpoint.update!(url: engine_env!("URL"), events: %w[video.ready video.failed], active: true)
+      engine_audit("compat_webhook.set", tenant: tenant.public_id, endpoint: endpoint.public_id)
+      puts "Stream-compatible webhook for #{tenant.name}: #{endpoint.url}"
+      puts "Signing secret:"
+      puts endpoint.secret
     end
   end
 end

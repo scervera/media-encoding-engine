@@ -13,7 +13,7 @@ transcript, with outputs on Cloudflare R2. It replaces Cloudflare Stream.
 
 ## Status
 
-M6 is built: `POST /v1/videos` with a presigned source URL runs fetch, probe, the full
+M7 is built: `POST /v1/videos` with a presigned source URL runs fetch, probe, the full
 ladder as CMAF HLS, a poster and a thumbnail sprite. The video is `playable` after its
 first rung and `ready` after the last. Audio-only sources work too, and a source that
 already matches a rung can be copied instead of encoded (tenant flag `remux_fast_path`).
@@ -22,8 +22,9 @@ The Mac worker encodes and transcribes in hardware, built and tested on a MacBoo
 its install on the Mac Studio is still to do. An edge Worker serves playback, with signed
 links, frames on demand and viewing analytics. It is not deployed yet
 ([runbook](docs/runbooks/cloudflare.md)). Videos can be processed again or deleted, and
-[webhooks](docs/webhooks.md) report what happens. The Stream compatibility layer and
-production deployment follow in M7 and M8
+[webhooks](docs/webhooks.md) report what happens. `/compat` answers the Cloudflare Stream
+calls IGLESIUM makes ([cutover](docs/runbooks/iglesium-cutover.md)). Production deployment
+and burst capacity follow in M8
 ([plan](docs/implementation-plan.md)).
 
 ## Layout
@@ -128,6 +129,7 @@ cd edge
 npm ci
 npm test                                  # runs in Cloudflare's own runtime, locally
 ../scripts/edge-test.sh                   # against the running Compose stack
+../scripts/compat-test.sh                 # Cloudflare's SDK against /compat
 ```
 
 ## Configuration

@@ -4,7 +4,7 @@ import { createHmac, generateKeyPairSync, sign } from "node:crypto"
 import { createServer } from "node:http"
 import { after, before, test } from "node:test"
 import { createTestHarness } from "wrangler"
-import { validToken } from "../src/auth.ts"
+import { validToken, verifyJwt } from "../src/auth.ts"
 import { allowed } from "../src/cors.ts"
 import { frameFor } from "../src/frames.ts"
 import { viewPoint } from "../src/views.ts"
@@ -97,6 +97,10 @@ test("a public video plays without a token, a signed one only with a valid token
 
 test("accepts a token minted by the API (the same example is in its specs)", async () => {
   assert.ok(await validToken("4102444800.ZQyWyqlevjrJVOoRrc2lzRRL81xYX9I9AspAuou2pQs", "vid_1", "run_1", ["vector-secret"]))
+  const jwt = "eyJhbGciOiJIUzI1NiIsImtpZCI6ImVuZ2luZSJ9.eyJzdWIiOiJjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjYyIsImtpZCI6ImVuZ2luZSIsImV4cCI6NDEwMjQ0NDgwMH0.hXIoCOmV0INQ-X4d6NZafVOEnki0QvMKi8efmTTOlGY"
+  assert.deepEqual(await verifyJwt(jwt, () => null, ["old", "vector-secret"]), { uid: "c".repeat(32), tenant: null })
+  assert.equal(await verifyJwt(jwt, () => null, ["old"]), null)
+  assert.equal(await verifyJwt(jwt, () => null, []), null)
 })
 
 test("Stream-style URLs take a uid or a JWT, and playlists resolve below them", async () => {
@@ -104,7 +108,11 @@ test("Stream-style URLs take a uid or a JWT, and playlists resolve below them", 
   await expect(`${uid.open}/manifest/360p/index.m3u8`, 200, "#EXTM3U rung")
   await expect(`${uid.closed}/manifest/video.m3u8`, 403)
   await expect(`${jwt({ sub: uid.closed })}/manifest/360p/seg_00001.m4s`, 200, "0123456789")
+  // Cloudflare's own tokens carry times as text.
+  const soon = String(Math.floor(Date.now() / 1000) + 60)
+  await expect(`${jwt({ sub: uid.closed, exp: soon, nbf: "1" })}/manifest/video.m3u8`, 200)
   for (const bad of [
+    jwt({ sub: uid.closed, exp: "soon" }), jwt({ sub: uid.closed, accessRules: [{ type: "any", action: "allow" }] }),
     jwt({ sub: uid.closed, exp: 1 }), jwt({ sub: uid.closed, nbf: Date.now() / 1000 + 60 }),
     jwt({ sub: uid.closed }, { kid: "unknown" }), jwt({ sub: uid.closed }, { kid: "../index/vid_open" }),
     jwt({ sub: uid.closed }, { kid: "k2" }), // another tenant's key
