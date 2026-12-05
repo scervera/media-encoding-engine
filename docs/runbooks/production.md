@@ -25,7 +25,8 @@ All in the `iglesium.com` account.
 
    Then create an R2 API token with **Object Read & Write** on that bucket only. It goes
    only to the API server, never to a worker.
-2. **Origin certificate.** Go to **SSL/TLS → Origin Server → Create Certificate**, with
+2. **Origin certificate.** An existing Origin CA wildcard for `*.iglesium.com` works. To
+   make one for this host only, go to **SSL/TLS → Origin Server → Create Certificate**, with
    RSA, hostname `engine.iglesium.com` and 15 years. Save the certificate and the private
    key in your password manager. The key is shown once.
 3. **SSL mode.** Under **SSL/TLS → Overview**, choose **Full (strict)**. If other sites in
@@ -36,9 +37,9 @@ All in the `iglesium.com` account.
 ### 2. Secrets file
 
 [`api/.env.production.example`](../../api/.env.production.example) lists every name. Keep
-the values in a 1Password Environment, mounted as a local `.env` file at
-`~/.config/media-engine/production.env`, or in a plain file at that path with `chmod 600`.
-Another path works with `MEDIA_ENGINE_SECRETS=<path>`.
+the values in a 1Password Environment, mounted as a local `.env` file at `.env.production`
+in the project root, or in a plain file there with `chmod 600`. git and Docker builds
+ignore it. Another path works with `MEDIA_ENGINE_SECRETS=<path>`.
 
 `bin/kamal` parses the file itself rather than sourcing it in a shell: `NAME=value` per line,
 quotes optional, nothing expanded. A certificate goes on **one line**, with a literal `\n`
@@ -51,8 +52,9 @@ ruby -e 'print STDIN.read.strip.gsub("\n", "\\n")' < origin.pem | pbcopy
 
 `bin/kamal` rebuilds the line breaks, also when a field turned them into spaces. Before
 Kamal runs, it stops with a message naming the value if the certificate or key can't be
-read, the key isn't the certificate's own, the key is encrypted, or the certificate has
-expired. Otherwise kamal-proxy would refuse them only after the new app has booted, with
+read, the key isn't the certificate's own, the key is encrypted, the certificate has
+expired, or it doesn't cover the proxy's host in `config/deploy.yml` (a wildcard for
+`*.iglesium.com` does). Otherwise kamal-proxy would refuse them only after the new app has booted, with
 "no PEM data". Don't build the line with `echo`: zsh's `echo` turns `\n` back into real
 line breaks.
 

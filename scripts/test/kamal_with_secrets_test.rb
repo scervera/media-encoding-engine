@@ -5,7 +5,7 @@ require "tmpdir"
 require_relative "../kamal-with-secrets"
 
 class KamalWithSecretsTest < Minitest::Test
-  def self.certificate(key, not_after: Time.now + 86_400)
+  def self.certificate(key, not_after: Time.now + 86_400, names: nil)
     cert = OpenSSL::X509::Certificate.new
     cert.version = 2
     cert.serial = rand(1 << 64)
@@ -13,6 +13,10 @@ class KamalWithSecretsTest < Minitest::Test
     cert.public_key = key.public_key
     cert.not_before = Time.now - 86_400 * 2
     cert.not_after = not_after
+    if names
+      extensions = OpenSSL::X509::ExtensionFactory.new(nil, cert)
+      cert.add_extension(extensions.create_extension("subjectAltName", names.map { "DNS:#{_1}" }.join(",")))
+    end
     cert.sign(key, OpenSSL::Digest.new("SHA256"))
     cert
   end
@@ -161,6 +165,70 @@ class KamalWithSecretsTest < Minitest::Test
   def test_file_readable_by_others_is_refused
     path = write_secrets("A=1\n", mode: 0o644)
     assert_match(/chmod 600/, error_for { SecretsFile.load(path) })
+  end
+
+  def test_default_file_is_in_the_project_root_and_ignored
+    root = File.expand_path("../..", __dir__)
+    assert_equal File.join(root, ".env.production"), SecretsFile::DEFAULT_PATH
+    assert system("git", "-C", root, "check-ignore", "-q", ".env.production"), "git must ignore .env.production"
+    assert_includes File.readlines(File.join(root, ".dockerignore"), chomp: true), "**/.env*",
+                    "Docker builds use the project root as context and must leave .env files out"
+  end
+
+  def deploy_config(text)
+    path = File.join(@dir, "deploy.yml")
+    File.write(path, text)
+    path
+  end
+
+  API_CONFIG = <<~YAML.freeze
+    service: api
+    proxy:
+      host: <%= ENV.fetch("TEST_PROXY_HOST", "engine.iglesium.com") %>
+      ssl:
+        certificate_pem: ORIGIN_CERTIFICATE_PEM
+        private_key_pem: ORIGIN_PRIVATE_KEY_PEM
+    accessories:
+      db:
+        host: 10.0.0.1
+  YAML
+
+  def test_reads_the_proxy_host_from_the_deploy_config
+    assert_equal({ "ORIGIN_CERTIFICATE_PEM" => [ "engine.iglesium.com" ] },
+                 SecretsFile.proxy_certificates(deploy_config(API_CONFIG)))
+    assert_equal({}, SecretsFile.proxy_certificates(deploy_config("service: worker\n")))
+    assert_equal({}, SecretsFile.proxy_certificates(File.join(@dir, "missing.yml")))
+  end
+
+  def test_the_real_api_config_names_its_host
+    certificates = SecretsFile.proxy_certificates(File.expand_path("../../api/config/deploy.yml", __dir__))
+    assert_equal({ "ORIGIN_CERTIFICATE_PEM" => [ "engine.iglesium.com" ] }, certificates)
+  end
+
+  def test_wildcard_certificate_covers_the_host
+    wildcard = self.class.certificate(KEY, names: [ "*.iglesium.com", "iglesium.com" ]).to_pem
+    SecretsFile.check_hosts({ "ORIGIN_CERTIFICATE_PEM" => wildcard }, { "ORIGIN_CERTIFICATE_PEM" => [ "engine.iglesium.com" ] })
+  end
+
+  def test_certificate_for_another_host_is_refused
+    other = self.class.certificate(KEY, names: [ "*.example.com" ]).to_pem
+    message = error_for do
+      SecretsFile.check_hosts({ "ORIGIN_CERTIFICATE_PEM" => other }, { "ORIGIN_CERTIFICATE_PEM" => [ "engine.iglesium.com" ] })
+    end
+    assert_equal "ORIGIN_CERTIFICATE_PEM doesn't cover engine.iglesium.com; it covers *.example.com", message
+  end
+
+  def test_wildcard_covers_one_level_only
+    wildcard = self.class.certificate(KEY, names: [ "*.iglesium.com" ]).to_pem
+    message = error_for do
+      SecretsFile.check_hosts({ "ORIGIN_CERTIFICATE_PEM" => wildcard }, { "ORIGIN_CERTIFICATE_PEM" => [ "api.engine.iglesium.com" ] })
+    end
+    assert_match(/doesn't cover api\.engine\.iglesium\.com/, message)
+  end
+
+  def test_proxy_certificate_missing
+    message = error_for { SecretsFile.check_hosts({}, { "ORIGIN_CERTIFICATE_PEM" => [ "engine.iglesium.com" ] }) }
+    assert_match(/must be set/, message)
   end
 
   def test_named_pipe_as_1password_mounts_it
