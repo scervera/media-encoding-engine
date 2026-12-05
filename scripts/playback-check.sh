@@ -39,7 +39,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         super().__init__(*args, directory=sys.argv[1])
     def do_GET(self):
         if self.path.startswith("/result?"):
-            print(urllib.parse.unquote(self.path[8:]), flush=True)
+            print(urllib.parse.unquote(self.path[8:]), "from", self.client_address[0], flush=True)
             self.send_response(204); self.end_headers()
         else:
             super().do_GET()

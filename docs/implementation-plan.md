@@ -137,7 +137,7 @@ Each milestone is a thin vertical slice that ends in a demonstrable state. Miles
 
 **Exit:** acceptance criteria 2 and 3.
 
-**Built.** hls.js in Chrome and Safari's own player on macOS pass the playback checks. Safari's own player on iOS is not confirmed yet ([runbook](runbooks/playback-check.md)). Decision 0007 refines the remux fast path (D10) and lets thumbnails fail without failing the video.
+**Built.** The playback checks pass in Chrome, and in Safari on macOS and iOS ([runbook](runbooks/playback-check.md)). Decision 0007 refines the remux fast path (D10) and lets thumbnails fail without failing the video.
 
 ### M4: Audio and transcription
 

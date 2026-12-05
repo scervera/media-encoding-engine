@@ -27,5 +27,5 @@ Watch for a visible jump or stall while it moves up from 360p.
 | --- | --- | --- |
 | 2026-12-04 | Chrome on macOS, hls.js 1.7.4 | Pass (360p to 1080p) |
 | 2026-12-04 | Safari 27.2 on macOS, own player | Pass |
-| 2026-12-04 | Safari on iOS, hls.js | Run by hand; every hls.js run logged passed, but the log does not name the device |
-| | Safari on iOS, own player | Not confirmed |
+| 2026-12-04 | Safari on iPhone or iPad, own player | Pass |
+| 2026-12-04 | Safari on iPhone or iPad, hls.js 1.7.4 | Pass (360p to 1080p) |
