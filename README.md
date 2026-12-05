@@ -45,6 +45,7 @@ Requires Docker with Compose.
 
 ```sh
 scripts/setup.sh                         # writes .env with fresh random secrets
+                                         # (production: scripts/setup.sh production, docs/runbooks/production.md)
 export ALLOW_INSECURE_SOURCE_URLS=true   # dev only: sources may come from Garage
 docker compose --profile dev up -d       # postgres, garage, api, jobs, linux worker
 scripts/garage-bootstrap.sh              # once: layout, dev key, buckets
