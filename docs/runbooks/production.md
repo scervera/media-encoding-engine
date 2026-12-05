@@ -49,8 +49,12 @@ and copy it:
 ruby -e 'print STDIN.read.strip.gsub("\n", "\\n")' < origin.pem | pbcopy
 ```
 
-`bin/kamal` turns the `\n` back into line breaks and stops if the result isn't a PEM block.
-Don't build the line with `echo`: zsh's `echo` turns `\n` back into real line breaks.
+`bin/kamal` rebuilds the line breaks, also when a field turned them into spaces. Before
+Kamal runs, it stops with a message naming the value if the certificate or key can't be
+read, the key isn't the certificate's own, the key is encrypted, or the certificate has
+expired. Otherwise kamal-proxy would refuse them only after the new app has booted, with
+"no PEM data". Don't build the line with `echo`: zsh's `echo` turns `\n` back into real
+line breaks.
 
 | Name | Value |
 | --- | --- |

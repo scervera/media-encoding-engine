@@ -51,6 +51,8 @@ jobs:
         run: bin/rails db:create db:schema:load
       - name: Tests
         run: bundle exec rspec
+      - name: Deploy secrets loader (one-line PEMs, certificate checks)
+        run: bundle exec ruby ../scripts/test/kamal_with_secrets_test.rb
       - name: OpenAPI document is current
         run: |
           bin/rails rswag:specs:swaggerize
