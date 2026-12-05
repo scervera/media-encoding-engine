@@ -16,7 +16,7 @@
     // The last one is Google Cast's receiver.
     "ALLOWED_ORIGINS": "https://iglesium.com https://*.iglesium.com https://www.gstatic.com",
     // The engine API's public address, for frames that do not exist yet.
-    "ENGINE_API_URL": ""
+    "ENGINE_API_URL": "https://engine.iglesium.com"
   },
   // Secrets, set with "wrangler secret put": PLAYBACK_TOKEN_SECRETS, EDGE_SECRET
   "observability": { "enabled": true }
