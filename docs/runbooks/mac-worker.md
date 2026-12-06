@@ -46,6 +46,30 @@ sudo pfctl -a com.apple/media-engine -s rules                 # firewall rules
 
 Stopping the agent hands its items back to the queue.
 
+## Scratch on another volume
+
+Sources and segments in progress can live on an external drive instead of the
+startup disk. The programs and logs stay in `/usr/local/media-engine`; the log is
+capped at about 300 MB.
+
+```sh
+sudo launchctl bootout system/com.iglesium.media-worker
+# External drives ignore file owners by default, which would let any user read the
+# sources. Turn ownership on so the folder below is private to the worker.
+sudo diskutil enableOwnership "/Volumes/Server HD"
+sudo install -d -o _mediaengine -g _mediaengine -m 0700 "/Volumes/Server HD/media-engine/scratch"
+echo 'SCRATCH_DIR="/Volumes/Server HD/media-engine/scratch"' | sudo tee -a /usr/local/media-engine/worker.env
+sudo rm -rf /usr/local/media-engine/scratch/*   # the old files; their items were handed back
+sudo launchctl bootstrap system /Library/LaunchDaemons/com.iglesium.media-worker.plist
+```
+
+When the drive is not mounted, the worker does not start and writes
+`scratch folder missing or not writable` to `log/launchd.log`, then tries again
+every 30 seconds. It never falls back to the startup disk. If that message
+continues while the drive is mounted, give `/usr/local/media-engine/run-worker.sh`
+Full Disk Access (System Settings → Privacy & Security), since macOS can block
+background services from external drives.
+
 ## Power settings
 
 `run-worker.sh` keeps the Mac awake while the agent runs. Set these once so that it
