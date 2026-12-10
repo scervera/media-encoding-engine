@@ -59,17 +59,34 @@ scripts/import-signing-key.sh <CLOUDFLARE_STREAMING_SIGNING_KEY_ID>
 
 The engine keeps only the public half, and the private key is never written to a file.
 
-In the app:
+In the app's production settings. IGLESIUM's own runbook for these is
+`stream-compatible-engine-endpoints.md` in its repo.
 
 | Setting | Value |
 | --- | --- |
-| Stream API base URL | `https://engine.iglesium.com/compat` instead of `https://api.cloudflare.com/client/v4` |
+| `CLOUDFLARE_STREAM_API_BASE_URL` | `https://engine.iglesium.com/compat` (unset means `https://api.cloudflare.com/client/v4`) |
+| `CLOUDFLARE_STREAM_DELIVERY_BASE_URL` | `https://media.iglesium.com`, with no trailing slash |
+| `NEXT_PUBLIC_CLOUDFLARE_STREAM_DELIVERY_BASE_URL` | `https://media.iglesium.com`, or leave it unset: `bin/kamal_deploy` copies the value above |
+| `CLOUDFLARE_STREAMING_ACCOUNT_ID` | Unchanged: the id given as `COMPAT_ACCOUNT_ID` above |
 | `CLOUDFLARE_STREAMING_API_TOKEN` | The API key |
 | `CLOUDFLARE_STREAM_WEBHOOK_SECRET` | The secret `compat_webhook:set` printed |
-| `VIDEO_PLAYBACK_HOSTS` | `media.iglesium.com` first, then the Stream hosts |
+| `CLOUDFLARE_STREAMING_SIGNING_KEY_*` | Unchanged: the engine checks tokens with the public half imported above |
+| `VIDEO_PLAYBACK_HOSTS` | `media.iglesium.com` first, then the Stream hosts, if the app still reads it |
 
-Upload one video and watch it, as a member and signed out. To go back, restore the four
-values. New videos then go to Stream again, and those already on the engine keep playing.
+The app then calls `https://engine.iglesium.com/compat/accounts/<account id>/stream/...`.
+Playback, thumbnail and poster links become `https://media.iglesium.com/<uid or signed
+token>/manifest/video.m3u8` and `.../thumbnails/thumbnail.jpg?time=...`, which the edge
+Worker serves. The `NEXT_PUBLIC_` value is built into the web app, so changing it needs a
+new web build, not only a restart.
+
+The engine has no upload endpoints: `direct_upload` and chunked (tus) uploads are not
+there. New videos must go to IGLESIUM's R2 bucket and then `POST /stream/copy`. A code path
+that still uploads to Stream fails once the API base URL points at the engine.
+
+Upload one video and watch it, as a member and signed out. To go back, unset the three
+`*_BASE_URL` settings and restore the Stream token and webhook secret, then redeploy the web
+app. New videos then go to Stream again. Videos already on the engine stop playing in the
+app, because their links are built from the delivery URL: move them back before going back.
 
 ## 3. Move the old videos
 
