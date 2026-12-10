@@ -33,6 +33,19 @@ namespace :engine do
       engine_audit("tenant.compat_account", tenant: tenant.public_id)
       puts "#{tenant.name} answers Stream-compatible calls for account #{tenant.compat_account_id}"
     end
+
+    desc "Transcribe every Stream-compatible copy, for captions: engine:tenant:compat_captions TENANT=iglesium LANGUAGE=auto|en|off"
+    task compat_captions: :environment do
+      tenant = engine_tenant!
+      language = engine_env!("LANGUAGE")
+      abort "LANGUAGE must be auto, off or a code such as en" unless language.match?(/\A(auto|off|[a-z]{2,3})\z/)
+
+      config = (tenant.config || {}).except("compat_captions")
+      config["compat_captions"] = language unless language == "off"
+      tenant.update!(config: config)
+      engine_audit("tenant.compat_captions", tenant: tenant.public_id, language: language)
+      puts "#{tenant.name}: #{language == "off" ? "copies are not transcribed" : "copies are transcribed (#{language})"}"
+    end
   end
 
   namespace :api_key do

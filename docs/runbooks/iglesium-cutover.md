@@ -27,10 +27,13 @@ bin/kamal rake engine:tenant:compat_account TENANT=iglesium COMPAT_ACCOUNT_ID=<a
 # Prints the API key once: it goes in CLOUDFLARE_STREAMING_API_TOKEN.
 bin/kamal rake engine:api_key:create TENANT=iglesium LABEL=iglesium-prod SCOPES=native,compat
 
-# <app> is IGLESIUM's own host. Prints the signing secret once:
+# Transcribe every copy, so captions are ready when the app asks for them.
+bin/kamal rake engine:tenant:compat_captions TENANT=iglesium LANGUAGE=auto
+
+# <api host> is IGLESIUM's API host (api.iglesium.org), not the Next.js site. Prints the signing secret once:
 # it goes in CLOUDFLARE_STREAM_WEBHOOK_SECRET.
 bin/kamal rake engine:compat_webhook:set TENANT=iglesium \
-  URL=https://<app>/api/v1/integrations/cloudflare/stream_webhooks
+  URL=https://<api host>/api/v1/integrations/cloudflare/stream_webhooks
 ```
 
 The app signs its own playback links, so the engine needs the public half of its key. That
@@ -83,6 +86,11 @@ The engine has no upload endpoints: `direct_upload` and chunked (tus) uploads ar
 there. New videos must go to IGLESIUM's R2 bucket and then `POST /stream/copy`. A code path
 that still uploads to Stream fails once the API base URL points at the engine.
 
+Webhooks carry `Webhook-Signature: time=<unix seconds>,sig1=<hex>`, an HMAC-SHA256 of
+`<time>.<body>` as Cloudflare signs them. IGLESIUM's verifier must check that order. Until
+webhooks arrive, the app still finds a ready video by checking its status while the page is
+open.
+
 Upload one video and watch it, as a member and signed out. To go back, unset the three
 `*_BASE_URL` settings and restore the Stream token and webhook secret, then redeploy the web
 app. New videos then go to Stream again. Videos already on the engine stop playing in the
@@ -96,8 +104,15 @@ the Stream hosts from `VIDEO_PLAYBACK_HOSTS`.
 
 ## What differs from Stream
 
-- No uploads, captions, downloads, iframe player, DASH, or list of videos. The app uses none
-  of them once its uploads go to R2.
+- No uploads, downloads, iframe player, DASH, or list of videos. The app uses none of them
+  once its uploads go to R2.
+- Captions are generated ones only (`captions/<lang>/generate`, `captions`,
+  `captions/<lang>/vtt`), made by the engine's Whisper transcribe stage on the Mac. One
+  language a video; asking for another is refused. With `compat_captions` set, every copy is
+  transcribed as it is processed, in the language Whisper hears (`auto`), so captions in any
+  other language are refused. Without it, a transcript asked for later needs the source: the
+  worker keeps it 6 hours and IGLESIUM's copy URL lasts 6 hours, so after that it fails and
+  IGLESIUM falls back to its own transcription.
 - Links limited by country or address (`accessRules`) are refused.
 - Viewing minutes come from `GET /v1/usage?group_by=video`, which also gives each `uid`.
 - `readyToStream` is true while a video is processed again, because the old version plays.

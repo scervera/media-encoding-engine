@@ -64,7 +64,9 @@ Frontend (`apps/web`):
 
 No callers outside `cloudflare_streaming_service.rb`, so the engine does not need them:
 
-- Captions: `POST /stream/{uid}/captions/{lang}/generate`, `GET /stream/{uid}/captions`, `GET /stream/{uid}/captions/{lang}/vtt`
+- Captions: `POST /stream/{uid}/captions/{lang}/generate`, `GET /stream/{uid}/captions`, `GET /stream/{uid}/captions/{lang}/vtt`.
+  Later called by the media catalog's `StreamCaptionTranscription`, so the engine now has all
+  three (`StreamCompat::Captions`).
 - Audio download: `POST /stream/{uid}/downloads/audio`, `GET /stream/{uid}/downloads`
 - Extra audio tracks: `POST /stream/{uid}/audio/copy`, `GET /stream/{uid}/audio`, `DELETE /stream/{uid}/audio/{audio_uid}`
 

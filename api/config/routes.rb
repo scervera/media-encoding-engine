@@ -25,6 +25,9 @@ Rails.application.routes.draw do
     get ":uid", to: "videos#show"
     delete ":uid", to: "videos#destroy"
     post ":uid/token", to: "videos#token"
+    get ":uid/captions", to: "captions#index"
+    post ":uid/captions/:language/generate", to: "captions#generate"
+    get ":uid/captions/:language/vtt", to: "captions#vtt"
   end
 
   namespace :internal, defaults: { format: :json } do

@@ -79,13 +79,31 @@ module Pipeline
       return unless (transcript = run.features["transcript"])
       return transcript_failed(run, "no_audio") unless media.has_audio?
 
-      Coordinator.create_item!(run, "transcribe", payload: common.merge(transcript).merge(
-        "timeout_seconds" => [ 15.minutes.to_i, (2 * media.duration).ceil ].max
-      ))
+      create_transcribe_item(run, transcript, media.duration, source)
+    end
+
+    # Also used after the run, when captions are asked for later (StreamCompat::Captions).
+    # A run has one transcribe item: asking again after it ended starts that one over.
+    def create_transcribe_item(run, transcript, duration, source)
+      payload = transcript.merge(
+        "output_prefix" => run.output_prefix, "source" => source,
+        "timeout_seconds" => [ 15.minutes.to_i, (2 * duration.to_f).ceil ].max
+      )
+      item = run.work_items.find_by(stage: "transcribe", rung: "")
+      return Coordinator.create_item!(run, "transcribe", payload: payload) unless item
+
+      item.update!(payload: payload, status: "available", attempts: 0, available_at: nil, result: {},
+                   last_error_code: nil, last_error: nil, lease_owner_id: nil, lease_token: nil, lease_expires_at: nil)
+      Coordinator.stage_run_for(item).update!(status: "pending", progress: 0, attempts: 0, error: nil,
+                                              started_at: nil, finished_at: nil)
+      item
     end
 
     def transcribed(item, result)
-      item.run.update!(transcript_status: "succeeded")
+      detected = result.dig("transcript", "language")
+      features = item.run.features
+      features = features.deep_merge("transcript" => { "detected_language" => detected }) if detected && features["transcript"]
+      item.run.update!(transcript_status: "succeeded", features: features)
       assets_written(item, result)
       Webhooks::Emit.call("video.transcript.ready", item.run, result.fetch("transcript").slice("language", "model", "duration_seconds"))
     end
