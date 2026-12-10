@@ -6,9 +6,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -53,8 +55,8 @@ func main() {
 		log.Error("invalid configuration", "error", err)
 		os.Exit(2)
 	}
-	if err := os.MkdirAll(filepath.Join(cfg.ScratchDir, "sources"), 0o700); err != nil {
-		log.Error("scratch directory is not writable", "dir", cfg.ScratchDir, "error", err)
+	if err := prepareScratch(cfg.ScratchDir); err != nil {
+		log.Error("scratch directory is missing or not writable", "dir", cfg.ScratchDir, "error", err)
 		os.Exit(2)
 	}
 	if cfg.AllowInsecureSourceURLs {
@@ -161,6 +163,35 @@ func transcription(cfg config.Config, log *slog.Logger) (*transcribe.Engine, err
 		}
 	}
 	return engine, nil
+}
+
+// prepareScratch checks that the scratch directory exists and makes its
+// subdirectories. It never creates the directory itself: on a Mac it may be on
+// an external volume, and when that volume is not mounted its path under
+// /Volumes is missing; creating it would fill the startup disk instead. launchd
+// starts the agent again until the volume is back. The check runs here, not in
+// run-worker.sh, because macOS grants access to external volumes per program:
+// this one has Full Disk Access, the shell does not.
+func prepareScratch(dir string) error {
+	info, err := os.Stat(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrPermission) {
+			return fmt.Errorf("%w (on a Mac, give worker-agent Full Disk Access)", err)
+		}
+		return fmt.Errorf("%w (is its volume mounted?)", err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	for _, sub := range []string{"sources", "tmp"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
+			if errors.Is(err, fs.ErrPermission) {
+				return fmt.Errorf("%w (on a Mac, give worker-agent Full Disk Access)", err)
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 func logLevel() slog.Level {
