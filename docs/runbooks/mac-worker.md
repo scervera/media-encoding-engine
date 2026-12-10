@@ -63,12 +63,16 @@ sudo rm -rf /usr/local/media-engine/scratch/*   # the old files; their items wer
 sudo launchctl bootstrap system /Library/LaunchDaemons/com.iglesium.media-worker.plist
 ```
 
-When the drive is not mounted, the worker does not start and writes
-`scratch folder missing or not writable` to `log/launchd.log`, then tries again
-every 30 seconds. It never falls back to the startup disk. If that message
-continues while the drive is mounted, give `/usr/local/media-engine/run-worker.sh`
-Full Disk Access (System Settings → Privacy & Security), since macOS can block
-background services from external drives.
+macOS keeps background services off external drives until they have Full Disk
+Access. In System Settings → Privacy & Security → Full Disk Access, press +, press
+⌘⇧G, enter `/usr/local/media-engine/current/worker-agent`, and turn it on. The
+agent is ad hoc signed, so macOS ties the grant to that exact build: **grant it
+again after every upgrade** (remove the old entry, add the new one), or the
+worker stops with `operation not permitted` in `log/worker.log`.
+
+When the drive is not mounted, the agent logs `scratch directory is missing or
+not writable ... (is its volume mounted?)` to `log/worker.log`, exits, and launchd
+tries again every 30 seconds. It never falls back to the startup disk.
 
 ## Power settings
 
