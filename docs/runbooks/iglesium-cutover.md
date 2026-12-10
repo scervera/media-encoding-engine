@@ -14,24 +14,51 @@ to do things in, and the engine's side of each.
 
 ## 2. Connect the app
 
+Run these on your own machine, from `api/` in this repo. `bin/kamal rake` runs each task in
+the engine's web container on the production server ([production.md](production.md)).
+Replace each `<...>` with the value it names.
+
 ```sh
+cd api
+
 # The account id the app already sends, CLOUDFLARE_STREAMING_ACCOUNT_ID.
-bin/rails engine:tenant:compat_account TENANT=iglesium COMPAT_ACCOUNT_ID=...
-bin/rails engine:api_key:create TENANT=iglesium LABEL=iglesium-prod SCOPES=native,compat
-bin/rails engine:compat_webhook:set TENANT=iglesium \
+bin/kamal rake engine:tenant:compat_account TENANT=iglesium COMPAT_ACCOUNT_ID=<account id>
+
+# Prints the API key once: it goes in CLOUDFLARE_STREAMING_API_TOKEN.
+bin/kamal rake engine:api_key:create TENANT=iglesium LABEL=iglesium-prod SCOPES=native,compat
+
+# <app> is IGLESIUM's own host. Prints the signing secret once:
+# it goes in CLOUDFLARE_STREAM_WEBHOOK_SECRET.
+bin/kamal rake engine:compat_webhook:set TENANT=iglesium \
   URL=https://<app>/api/v1/integrations/cloudflare/stream_webhooks
-# The app signs its own playback links. Only the public half of its key is kept.
-bin/rails engine:signing_key:import TENANT=iglesium KID=<CLOUDFLARE_STREAMING_SIGNING_KEY_ID> < key.pem
 ```
 
-With Compose, run these as `docker compose exec -T api bin/rails ...`. Delete `key.pem`
-afterwards.
+The app signs its own playback links, so the engine needs the public half of its key. That
+key was created once through Cloudflare (`POST /stream/keys`), and the app holds it in its
+production settings:
+
+- `CLOUDFLARE_STREAMING_SIGNING_KEY_ID`: the key id, for `KID=`.
+- `CLOUDFLARE_STREAMING_SIGNING_KEY_PEM` or `CLOUDFLARE_STREAMING_SIGNING_KEY_JWK`: the
+  private key. Paste the value as it is: the import takes PEM, JWK, or either one in base64.
+
+`engine:signing_key:import` reads the key from standard input, which `bin/kamal rake` does
+not pass on, so send it over SSH. Copy the private key's value to the clipboard, then:
+
+```sh
+pbpaste | ssh root@107.6.54.18 'docker exec -i $(docker ps -q --filter label=service=media-engine-api --filter label=role=web | head -1) \
+  bin/rails engine:signing_key:import TENANT=iglesium KID=<CLOUDFLARE_STREAMING_SIGNING_KEY_ID>'
+```
+
+It prints `Imported the public half of ...`. The engine keeps only the public half, and the
+private key is never written to a file. Clear the clipboard afterwards. If the command finds
+no container, get the web container's name from `ssh root@107.6.54.18 docker ps` and use it
+in place of `$(...)`.
 
 In the app:
 
 | Setting | Value |
 | --- | --- |
-| Stream API base URL | `https://<engine>/compat` instead of `https://api.cloudflare.com/client/v4` |
+| Stream API base URL | `https://engine.iglesium.com/compat` instead of `https://api.cloudflare.com/client/v4` |
 | `CLOUDFLARE_STREAMING_API_TOKEN` | The API key |
 | `CLOUDFLARE_STREAM_WEBHOOK_SECRET` | The secret `compat_webhook:set` printed |
 | `VIDEO_PLAYBACK_HOSTS` | `media.iglesium.com` first, then the Stream hosts |
