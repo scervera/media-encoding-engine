@@ -24,6 +24,23 @@ RSpec.describe StreamCompat::Keys do
     expect { described_class.import(tenant, "../index/x", pair.to_pem) }.to raise_error(ArgumentError)
   end
 
+  it "imports the same key again without a change, and refuses a clash" do
+    first = described_class.import(tenant, "k1", pair.to_pem)
+    expect(first).to be_previously_new_record
+
+    again = described_class.import(tenant, "k1", Base64.strict_encode64(pair.to_pem))
+    expect(again).to eq(first)
+    expect(again).not_to be_previously_new_record
+    expect(storage).to have_received(:put).once
+
+    other = OpenSSL::PKey::RSA.new(2048)
+    expect { described_class.import(tenant, "k1", other.to_pem) }.to raise_error(ArgumentError, "k1 is already in use with a different key")
+    expect { described_class.import(create(:tenant), "k1", pair.to_pem) }.to raise_error(ArgumentError, "k1 is already in use with a different key")
+
+    described_class.revoke(first)
+    expect { described_class.import(tenant, "k1", pair.to_pem) }.to raise_error(ArgumentError, "k1 was revoked, and its id cannot be used again")
+  end
+
   it "revokes a key" do
     key, = described_class.generate(tenant)
     described_class.revoke(key)

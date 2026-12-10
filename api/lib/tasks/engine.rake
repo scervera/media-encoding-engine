@@ -108,6 +108,8 @@ namespace :engine do
     desc "Import a key in use, read from standard input (JWK or PEM): engine:signing_key:import TENANT=iglesium KID=... < key"
     task import: :environment do
       key = StreamCompat::Keys.import(engine_tenant!, engine_env!("KID"), $stdin.read)
+      next puts("#{key.key_id} is already imported; nothing changed") unless key.previously_new_record?
+
       engine_audit("signing_key.imported", tenant: key.tenant.public_id, kid: key.key_id)
       puts "Imported the public half of #{key.key_id}"
     rescue ArgumentError => error

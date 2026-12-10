@@ -10,10 +10,17 @@ module StreamCompat
     end
 
     # key: a JWK or a PEM, public or private, plain or in base64, as Cloudflare hands them out.
+    # Importing the same key again returns the stored one: check previously_new_record?.
     def import(tenant, key_id, key)
       raise ArgumentError, "bad key id" unless key_id.match?(/\A[\w-]{1,128}\z/)
 
-      store(tenant, key_id, parse(key), "imported")
+      jwk = parse(key)
+      existing = SigningKey.find_by(key_id: key_id)
+      return store(tenant, key_id, jwk, "imported") unless existing
+      raise ArgumentError, "#{key_id} was revoked, and its id cannot be used again" if existing.deleted_at
+      raise ArgumentError, "#{key_id} is already in use with a different key" unless existing.tenant_id == tenant.id && existing.public_jwk == jwk
+
+      existing
     end
 
     def revoke(key)
