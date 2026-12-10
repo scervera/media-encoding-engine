@@ -108,11 +108,17 @@ the Stream hosts from `VIDEO_PLAYBACK_HOSTS`.
   once its uploads go to R2.
 - Captions are generated ones only (`captions/<lang>/generate`, `captions`,
   `captions/<lang>/vtt`), made by the engine's Whisper transcribe stage on the Mac. One
-  language a video; asking for another is refused. With `compat_captions` set, every copy is
-  transcribed as it is processed, in the language Whisper hears (`auto`), so captions in any
-  other language are refused. Without it, a transcript asked for later needs the source: the
-  worker keeps it 6 hours and IGLESIUM's copy URL lasts 6 hours, so after that it fails and
-  IGLESIUM falls back to its own transcription.
+  language a video. With `compat_captions` set, every copy is transcribed as it is processed,
+  in the language Whisper hears (`auto`). Asking for another language is refused with a
+  400 whose message starts with `caption_language_mismatch:` and names both languages;
+  IGLESIUM shows that message as the reason its transcription step failed. It does not fall
+  back to transcribing on its own.
+- Without `compat_captions`, a transcript asked for later needs the source: the worker keeps
+  it 6 hours and IGLESIUM's copy URL lasts 6 hours. After that, captions end in `error`.
+- A caption with `status: "error"` also carries `errorReasonCode` (`no_audio`,
+  `source_expired`, `source_unreachable`, `transcribe_failed`, `stage_timeout` or `unknown`)
+  and `errorReasonText`. Stream has no such fields; IGLESIUM reads them to say why its
+  transcription step failed.
 - Links limited by country or address (`accessRules`) are refused.
 - Viewing minutes come from `GET /v1/usage?group_by=video`, which also gives each `uid`.
 - `readyToStream` is true while a video is processed again, because the old version plays.

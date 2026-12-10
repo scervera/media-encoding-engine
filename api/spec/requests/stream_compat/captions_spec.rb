@@ -54,7 +54,8 @@ RSpec.describe "Stream-compatible captions", type: :request do
     call(:post, "captions/es/generate")
     item = Pipeline::Coordinator.claim(worker, [], stages: [ "transcribe" ])
     Pipeline::Coordinator.fail!(item, item.lease_token, error_code: "transcribe_failed", retryable: false)
-    expect(call(:get, "captions")["result"].first).to include("language" => "es", "status" => "error")
+    expect(call(:get, "captions")["result"].first).to include("language" => "es", "status" => "error",
+                                                              "errorReasonCode" => "transcribe_failed", "errorReasonText" => "Speech recognition failed on this video.")
 
     expect(call(:post, "captions/es/generate")["result"]).to include("status" => "inprogress")
     expect(run.work_items.where(stage: "transcribe", status: "available").count).to eq(1)
@@ -92,13 +93,42 @@ RSpec.describe "Stream-compatible captions", type: :request do
   it "keeps one language a video" do
     call(:post, "captions/en/generate")
     json = call(:post, "captions/fr/generate", status: 400)
-    expect(json["errors"].first["message"]).to include("already has captions in en")
+    expect(json["errors"].first["message"]).to start_with("caption_language_taken: This video already has captions in English (en).")
+  end
+
+  it "says why captions failed" do
+    call(:post, "captions/en/generate")
+    item = Pipeline::Coordinator.claim(worker, [], stages: [ "transcribe" ])
+    Pipeline::Coordinator.fail!(item, item.lease_token, error_code: "source_expired", retryable: false)
+    expect(call(:get, "captions")["result"]).to eq([ {
+      "language" => "en", "label" => "English (auto-generated)", "generated" => true, "status" => "error",
+      "errorReasonCode" => "source_expired",
+      "errorReasonText" => "The original file was no longer available: its link expired before captions were made."
+    } ])
+    expect(call(:post, "captions/en/generate")["result"].keys).not_to include("errorReasonCode") # started over
+
+    video.update!(has_audio: false)
+    run.update!(transcript_status: "failed")
+    expect(call(:get, "captions")["result"].first).to include("errorReasonCode" => "no_audio")
+  end
+
+  it "says when the language it heard is not the one asked for" do
+    run.update!(features: run.features.merge("transcript" => { "language" => "auto" }), transcript_status: "pending")
+    Pipeline::Stages.create_transcribe_item(run, { "language" => "auto" }, 600, {})
+    complete_transcript(language: "es")
+    json = call(:post, "captions/en/generate", status: 400)
+    expect(json["errors"].first).to eq(
+      "code" => 10_005,
+      "message" => "caption_language_mismatch: The speech in this video was detected as Spanish (es), but captions were " \
+                   "requested in English (en). Set the video's language to Spanish, or upload a video spoken in English."
+    )
+    expect(call(:post, "captions/es/generate")["result"]).to include("status" => "ready")
   end
 
   it "refuses what it can not do" do
     expect(call(:post, "captions/English/generate", status: 400)["errors"].first["code"]).to eq(10_005)
     video.update!(has_audio: false)
-    expect(call(:post, "captions/en/generate")["result"]).to include("status" => "error")
+    expect(call(:post, "captions/en/generate")["result"]).to include("status" => "error", "errorReasonCode" => "no_audio")
     expect(run.work_items.where(stage: "transcribe")).to be_empty
 
     run.update!(first_playable_at: nil)

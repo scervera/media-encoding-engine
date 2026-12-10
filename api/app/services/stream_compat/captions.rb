@@ -11,6 +11,16 @@ module StreamCompat
       "it" => "Italian", "ja" => "Japanese", "ko" => "Korean", "nl" => "Dutch", "pl" => "Polish",
       "pt" => "Portuguese", "ru" => "Russian", "uk" => "Ukrainian", "zh" => "Chinese"
     }.freeze
+    # Not in Stream's caption object: added on errors so the app can say why. Cloudflare never
+    # sends these, so a client written for Stream keeps working.
+    ERROR_REASONS = {
+      "no_audio" => "The video has no sound to transcribe.",
+      "source_expired" => "The original file was no longer available: its link expired before captions were made.",
+      "source_unreachable" => "The original file could not be downloaded to make captions.",
+      "transcribe_failed" => "Speech recognition failed on this video.",
+      "stage_timeout" => "Making captions took longer than allowed."
+    }.freeze
+    UNKNOWN_REASON = "Captions could not be made.".freeze
     STATUSES = { "pending" => "inprogress", "running" => "inprogress", "succeeded" => "ready", "failed" => "error" }.freeze
 
     class Refused < StandardError; end
@@ -42,7 +52,7 @@ module StreamCompat
         elsif existing.nil? || existing[:status] == "error"
           start(language)
         elsif existing[:language] != language
-          raise Refused, "This video already has captions in #{existing[:language]}: the engine keeps one language a video"
+          raise Refused, mismatch(existing[:language], language)
         end
       end
       current || caption(language, STATUSES.fetch(@run.transcript_status, "error"))
@@ -64,13 +74,39 @@ module StreamCompat
       transcript = @run.features["transcript"] || {}
       language = transcript["language"] == "auto" ? transcript["detected_language"] : transcript["language"]
       return unless language
-      return caption(language, "error") if status == "ready" && !@run.artifacts.exists?(kind: "transcript_vtt")
+      status = "error" if status == "ready" && !@run.artifacts.exists?(kind: "transcript_vtt")
+      return caption(language, status) unless status == "error"
 
-      caption(language, status)
+      code = error_code
+      caption(language, "error").merge(errorReasonCode: code, errorReasonText: ERROR_REASONS.fetch(code, UNKNOWN_REASON))
+    end
+
+    def error_code
+      return "no_audio" if @video.has_audio == false
+
+      item = @run.work_items.find_by(stage: "transcribe", status: "failed")
+      ERROR_REASONS.key?(item&.last_error_code) ? item.last_error_code : "unknown"
+    end
+
+    # IGLESIUM shows this text as the reason its transcription step failed, so it names the
+    # languages and starts with a fixed code a program can match.
+    def mismatch(have, wanted)
+      if (@run.features["transcript"] || {})["language"] == "auto"
+        "caption_language_mismatch: The speech in this video was detected as #{name(have)} (#{have}), " \
+          "but captions were requested in #{name(wanted)} (#{wanted}). Set the video's language to " \
+          "#{name(have)}, or upload a video spoken in #{name(wanted)}."
+      else
+        "caption_language_taken: This video already has captions in #{name(have)} (#{have}). " \
+          "The engine makes captions in one language per video, so #{name(wanted)} (#{wanted}) can not be added."
+      end
+    end
+
+    def name(language)
+      NAMES.fetch(language, language)
     end
 
     def caption(language, status)
-      { language: language, label: "#{NAMES.fetch(language, language)} (auto-generated)", generated: true, status: status }
+      { language: language, label: "#{name(language)} (auto-generated)", generated: true, status: status }
     end
 
     def start(language)
