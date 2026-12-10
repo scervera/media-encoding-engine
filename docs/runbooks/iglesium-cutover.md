@@ -14,12 +14,12 @@ to do things in, and the engine's side of each.
 
 ## 2. Connect the app
 
-Run these on your own machine, from `api/` in this repo. `bin/kamal rake` runs each task in
-the engine's web container on the production server ([production.md](production.md)).
-Replace each `<...>` with the value it names.
+Run these on your own machine, in the `api` folder of the media-encoding-engine repo.
+`bin/kamal rake` runs each task in the engine's web container on the production server
+([production.md](production.md)). Replace each `<...>` with the value it names.
 
 ```sh
-cd api
+cd api   # from the repo's top folder
 
 # The account id the app already sends, CLOUDFLARE_STREAMING_ACCOUNT_ID.
 bin/kamal rake engine:tenant:compat_account TENANT=iglesium COMPAT_ACCOUNT_ID=<account id>
@@ -39,20 +39,25 @@ production settings:
 
 - `CLOUDFLARE_STREAMING_SIGNING_KEY_ID`: the key id, for `KID=`.
 - `CLOUDFLARE_STREAMING_SIGNING_KEY_PEM` or `CLOUDFLARE_STREAMING_SIGNING_KEY_JWK`: the
-  private key. Paste the value as it is: the import takes PEM, JWK, or either one in base64.
+  private key, as PEM, JWK, or either one in base64. Copy the value as it is.
 
-`engine:signing_key:import` reads the key from standard input, which `bin/kamal rake` does
-not pass on, so send it over SSH. Copy the private key's value to the clipboard, then:
+[`scripts/import-signing-key.sh`](../../scripts/import-signing-key.sh) imports it from the
+clipboard over SSH, because `bin/kamal rake` does not pass the key on. From the repo's top
+folder:
 
 ```sh
-pbpaste | ssh root@107.6.54.18 'docker exec -i $(docker ps -q --filter label=service=media-engine-api --filter label=role=web | head -1) \
-  bin/rails engine:signing_key:import TENANT=iglesium KID=<CLOUDFLARE_STREAMING_SIGNING_KEY_ID>'
+scripts/import-signing-key.sh <CLOUDFLARE_STREAMING_SIGNING_KEY_ID>
 ```
 
-It prints `Imported the public half of ...`. The engine keeps only the public half, and the
-private key is never written to a file. Clear the clipboard afterwards. If the command finds
-no container, get the web container's name from `ssh root@107.6.54.18 docker ps` and use it
-in place of `$(...)`.
+1. Start the script first. Copying the command after the key would replace the key on the
+   clipboard.
+2. When it asks, copy the private key. **Do not paste it into the terminal.** Click back in
+   the terminal and press Enter.
+3. It shows what kind of value the clipboard holds, never the key itself. It sends nothing
+   if that isn't a key. Then it prints `Imported the public half of ...` and empties the
+   clipboard.
+
+The engine keeps only the public half, and the private key is never written to a file.
 
 In the app:
 
